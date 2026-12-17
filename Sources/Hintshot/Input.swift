@@ -25,7 +25,7 @@ enum Input {
 
     static func click(at p: CGPoint, _ kind: HintSession.ClickKind) {
         waitForModifiersReleased()
-        log.info("click \(String(describing: kind), privacy: .public) at \(p.x, privacy: .public),\(p.y, privacy: .public)")
+        log.notice("click \(String(describing: kind), privacy: .public) at \(p.x, privacy: .public),\(p.y, privacy: .public)")
         mouse(.mouseMoved, at: p, .left)
         usleep(30_000)   // let the app see the pointer arrive (hover state, tracking areas)
         switch kind {
@@ -45,7 +45,7 @@ enum Input {
     /// Press at `a`, drag to `b`, release: a real text selection in the app underneath.
     static func drag(from a: CGPoint, to b: CGPoint) {
         waitForModifiersReleased()   // a held ⇧ would extend an old selection instead
-        log.info("drag \(a.x, privacy: .public),\(a.y, privacy: .public) → \(b.x, privacy: .public),\(b.y, privacy: .public)")
+        log.notice("drag \(a.x, privacy: .public),\(a.y, privacy: .public) → \(b.x, privacy: .public),\(b.y, privacy: .public)")
         mouse(.mouseMoved, at: a, .left)
         usleep(30_000)
         mouse(.leftMouseDown, at: a, .left)

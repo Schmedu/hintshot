@@ -4,7 +4,7 @@ import HintshotCore
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    static let hotKeyLabel = "⌥⇧Space"
+    static let hotKeyLabel = "Hyper+F"   // Caps Lock (Karabiner: ⌃⌥⇧⌘) + F
 
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
@@ -32,9 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        hotKey = HotKey(keyCode: kVK_Space, modifiers: optionKey | shiftKey, id: 1) { [weak self] in
+        hotKey = HotKey(keyCode: kVK_ANSI_F, modifiers: controlKey | optionKey | shiftKey | cmdKey, id: 1) { [weak self] in
             self?.toggle(.click)
         }
+        log.notice("hotkey \(Self.hotKeyLabel, privacy: .public) registered: \(self.hotKey != nil, privacy: .public)")
         if hotKey == nil {
             toast.show("Hintshot: \(Self.hotKeyLabel) is taken by another app. Use the menu bar icon.", seconds: 5)
         }
@@ -139,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyTap = tap
             panel.ignoresMouseEvents = true
             panel.orderFrontRegardless()
-            log.info("hints open, keys via event tap; focus stays with \(self.previousApp?.localizedName ?? "?", privacy: .public)")
+            log.notice("hints open, keys via event tap; focus stays with \(self.previousApp?.localizedName ?? "?", privacy: .public)")
         } else {
             // No Accessibility yet: the overlay has to take the keys itself.
             view.onKey = { [weak self] e in self?.handle(e) }
@@ -153,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     panel.makeFirstResponder(view)
                 }
             }
-            log.info("hints open, keys via key window (no Accessibility)")
+            log.notice("hints open, keys via key window (no Accessibility)")
         }
         resetIdleClose()
 
@@ -193,8 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handle(_ event: NSEvent) {
         guard let session else { return }
         resetIdleClose()
-        // The tap sees the hotkey before Carbon does: ⌥⇧Space closes the hints.
-        if event.keyCode == UInt16(kVK_Space), event.modifierFlags.contains([.option, .shift]) {
+        // The tap sees the hotkey before Carbon does: Hyper+F closes the hints
+        // (checked before the session, which would read it as ⇧+f, a right-click hint).
+        if event.keyCode == UInt16(kVK_ANSI_F), event.modifierFlags.contains([.control, .option, .shift, .command]) {
             close(restoreFocus: true); return
         }
         switch session.press(KeyPress(event)) {

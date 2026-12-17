@@ -78,16 +78,16 @@ keys → overlay closes → action on the real screen.
 | 3 | Icon detection: edge blobs 9–56 pt that aren't text, not touching the screen edge | 🔧 finds toolbar/card icons and checkmarks; can't tell clickable from decorative |
 | 4 | Misread ✓ ("V Unlimited…") dropped from the text, ✓ becomes an icon | ✅ |
 | 5 | Vimium hint codes: shortest prefix-free codes, first letters spread out | ✅ |
-| 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | 🟡 drawing seen in `--render`, live typing not yet |
+| 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | ✅ |
 
 ### 3.2 Click mode (hotkey)
 
 | # | Feature | Status |
 |---|---------|--------|
-| 1 | ⌥⇧Space opens hints on the display under the mouse; again closes them | 🟡 |
-| 2 | Typing a hint clicks the centre of the target | 🟡 point checked in `--render`, real click not yet |
+| 1 | Hyper+F (Caps Lock → ⌃⌥⇧⌘ via Karabiner, + F) opens hints on the display under the mouse; again closes them | 🟡 moved from ⌥⇧Space, which ✅ worked |
+| 2 | Typing a hint clicks the centre of the target | ✅ |
 | 3 | ⇧ on the last letter → right-click; ⌥ → move the mouse there (hover); ⌘ → double-click (waits until ⌘ is let go, so the app sees a plain double-click) | 🟡 |
-| 6 | Clicks land like real ones: focus never leaves the app, pointer arrives first, 40 ms between press and release | 🟡 fix for System Settings ‹ needing a second click |
+| 6 | Clicks land like real ones: focus never leaves the app, pointer arrives first, 40 ms between press and release | ✅ System Settings ‹ works first try |
 | 4 | Tab switches phrases ↔ single words | 🟡 logic tested |
 | 5 | Esc, or clicking anywhere, closes without acting | 🟡 |
 
@@ -108,7 +108,7 @@ keys → overlay closes → action on the real screen.
 |---|---------|--------|
 | 1 | Menu bar icon: Show Hints, Copy Text, permission status with links to Settings, Open at Login, Quit | 🟡 |
 | 2 | Asks for Screen Recording on first launch; Accessibility the first time it has to click | 🟡 |
-| 3 | Keys come through an event tap while the hints are up; the overlay never takes focus and lets mouse clicks through (a click closes the hints). Without Accessibility it falls back to a key window | 🟡 |
+| 3 | Keys come through an event tap while the hints are up; the overlay never takes focus and lets mouse clicks through (a click closes the hints). Without Accessibility it falls back to a key window | ✅ tap path |
 | 4 | Hints close themselves after 60 s without a key press (the tap holds the keyboard) | 🟡 |
 
 ---
@@ -117,7 +117,7 @@ keys → overlay closes → action on the real screen.
 
 | Key | Where | Does |
 |-----|-------|------|
-| ⌥⇧Space | anywhere | open / close the hints (Homerow has ⌘⇧Space, input switching has ⌃⌥Space) |
+| Hyper+F | anywhere | open / close the hints. Overlaps two Alfred workflows scoped to one app: NewFile in Finder, TerminalFinder in iTerm2 |
 | letters `s a d f j k l e w c m p g h` | hints | type a hint |
 | ⇧ / ⌥ / ⌘ + last letter | click mode | right-click / hover / double-click |
 | Tab | click mode | phrases ↔ single words |
@@ -152,10 +152,8 @@ keys → overlay closes → action on the real screen.
 
 ## 7. Verification owed
 
-- Press ⌥⇧Space in a real app: labels appear in under a second and the keys reach the overlay (non-activating panel).
+- Hyper+F opens and closes the hints; in Finder, check whether Hintshot or Alfred's NewFile gets it.
 - Type a hint: the click lands on the target, on the MacBook screen and on the Dell.
-- System Settings: the ‹ back button works on the first try, every time (was: sometimes needed a second click).
-- `log show --last 10m --predicate 'subsystem == "com.schmedu.hintshot"' --info` says "keys via event tap" when the hints open.
 - ⇧ / ⌥ / ⌘ variants do right-click / hover / double-click.
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
 - Permission prompts: Screen Recording on first launch, Accessibility on first click; the menu shows both as allowed afterwards.
@@ -165,5 +163,6 @@ keys → overlay closes → action on the real screen.
 
 ## Changelog
 
+- 2026-12-17 — Hotkey moved to Hyper+F (was ⌥⇧Space).
 - 2026-12-17 — Clicks no longer get lost: keys are read through an event tap so focus never leaves the app (System Settings ‹ needed a second click), ⇧/⌥/⌘ are let go before the click, press and release 40 ms apart.
 - 2026-12-17 — First version: menu bar app, ⌥⇧Space hints from a screenshot (OCR words, phrases, icons), click / right-click / hover / double-click, copy mode with column-aware text and select-in-app, `--render` self-test, unit tests.
