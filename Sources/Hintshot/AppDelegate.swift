@@ -10,13 +10,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKey: HotKey?
     private let toast = Toast()
 
-    // The open overlay, if any.
-    private var panel: OverlayPanel?
-    private var view: OverlayView?
+    // The open hints, if any: one panel per screen, one session across them.
+    private var panels: [OverlayPanel] = []
+    private var views: [OverlayView] = []
     private var session: HintSession?
-    private var screen: NSScreen?
-    private var displayBounds = CGRect.zero   // global points of the captured display
-    private var ptPerPx: CGFloat = 0.5
+    private var screens: [NSScreen] = []
     private var previousApp: NSRunningApplication?
     private var capturing = false
     private var keyTap: KeyTap?
@@ -97,8 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Overlay
 
+    private var isOpen: Bool { !panels.isEmpty }
+
     private func toggle(_ mode: HintSession.Mode) {
-        if panel != nil { close(restoreFocus: true); return }
+        if isOpen { close(restoreFocus: true); return }
         // The tap may already have closed the hints on this same key press.
         guard !capturing, Date().timeIntervalSince(closedAt) > 0.4 else { return }
         guard CGPreflightScreenCaptureAccess() else {
@@ -106,29 +106,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toast.show("Allow Hintshot under Screen Recording in System Settings, then quit and reopen it.", seconds: 5)
             return
         }
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main,
-              let id = screen.displayID else { return }
-        let scale = screen.backingScaleFactor
+        let screens = NSScreen.screens.filter { $0.displayID != nil }
+        guard !screens.isEmpty else { return }
         previousApp = NSWorkspace.shared.frontmostApplication
+        let focus = focusedScreen(screens)
         capturing = true
         Task { @MainActor in
             defer { self.capturing = false }
             do {
-                let image = try await Capture.display(id, scale: scale)
-                self.open(image, on: screen, display: id, scale: scale, mode: mode)
+                let images = try await Capture.displays(screens.map { ($0.displayID!, $0.backingScaleFactor) })
+                self.open(images, on: screens, focus: focus, mode: mode)
             } catch {
-                self.toast.show("Couldn't capture the screen: \(error.localizedDescription)", on: screen, seconds: 4)
+                self.toast.show("Couldn't capture the screen: \(error.localizedDescription)", on: screens[focus], seconds: 4)
             }
         }
     }
 
-    private func open(_ image: CGImage, on screen: NSScreen, display: CGDirectDisplayID, scale: CGFloat, mode: HintSession.Mode) {
-        let session = HintSession(mode: mode)
-        let panel = OverlayPanel(screen: screen)
-        let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), session: session,
-                               pxPerPt: CGFloat(image.width) / screen.frame.width)
-        panel.contentView = view
+    /// The screen of the active app's frontmost window (where the keyboard is), else the mouse's.
+    private func focusedScreen(_ screens: [NSScreen]) -> Int {
+        if let pid = previousApp?.processIdentifier,
+           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for w in windows where (w[kCGWindowOwnerPID as String] as? pid_t) == pid && (w[kCGWindowLayer as String] as? Int) == 0 {
+                guard let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: dict) else { continue }
+                let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+                if let i = screens.firstIndex(where: { CGDisplayBounds($0.displayID!).contains(centre) }) { return i }
+            }
+        }
+        let mouse = NSEvent.mouseLocation
+        return screens.firstIndex { NSMouseInRect(mouse, $0.frame, false) } ?? 0
+    }
+
+    private func open(_ images: [CGImage], on screens: [NSScreen], focus: Int, mode: HintSession.Mode) {
+        let session = HintSession(mode: mode, focusScreen: focus)
+        let bounds = screens.map { CGDisplayBounds($0.displayID!) }   // global points, origin top-left
+        var panels: [OverlayPanel] = [], views: [OverlayView] = []
+        for (i, screen) in screens.enumerated() {
+            let panel = OverlayPanel(screen: screen)
+            let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), session: session,
+                                   origin: bounds[i].origin, screenIndex: i)
+            panel.contentView = view
+            panels.append(panel); views.append(view)
+        }
 
         // Preferred: an event tap reads the keys, the overlay never takes focus, so the app
         // underneath stays key and a click lands like a real one (a window that lost focus
@@ -138,13 +157,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tap.onMouseDown = { [weak self] in self?.close(restoreFocus: false) }
         if Input.allowed, tap.start() {
             keyTap = tap
-            panel.ignoresMouseEvents = true
-            panel.orderFrontRegardless()
-            log.notice("hints open, keys via event tap; focus stays with \(self.previousApp?.localizedName ?? "?", privacy: .public)")
+            for p in panels { p.ignoresMouseEvents = true; p.orderFrontRegardless() }
+            log.notice("hints open on \(screens.count, privacy: .public) screen(s), focus \(focus, privacy: .public), keys via event tap")
         } else {
-            // No Accessibility yet: the overlay has to take the keys itself.
-            view.onKey = { [weak self] e in self?.handle(e) }
-            view.onMouseDown = { [weak self] in self?.close(restoreFocus: false) }
+            // No Accessibility yet: the focused screen's overlay has to take the keys itself.
+            for v in views {
+                v.onKey = { [weak self] e in self?.handle(e) }
+                v.onMouseDown = { [weak self] in self?.close(restoreFocus: false) }
+            }
+            for (i, p) in panels.enumerated() where i != focus { p.orderFrontRegardless() }
+            let (panel, view) = (panels[focus], views[focus])
             panel.makeKeyAndOrderFront(nil)
             panel.makeFirstResponder(view)
             DispatchQueue.main.async {
@@ -157,27 +179,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             log.notice("hints open, keys via key window (no Accessibility)")
         }
         resetIdleClose()
+        self.panels = panels; self.views = views; self.session = session; self.screens = screens
 
-        self.panel = panel; self.view = view; self.session = session; self.screen = screen
-        displayBounds = CGDisplayBounds(display)
-        ptPerPx = displayBounds.width / CGFloat(image.width)
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            let detection = (try? Detector.detect(image, scale: scale)) ?? Detection()
-            DispatchQueue.main.async {
-                guard self.session === session else { return }
-                session.load(detection)
-                view.needsDisplay = true
+        // Read every screen at once, then label them together.
+        let started = Date()
+        var parts = [Detection?](repeating: nil, count: images.count)
+        let lock = NSLock()
+        let group = DispatchGroup()
+        for (i, image) in images.enumerated() {
+            let scale = screens[i].backingScaleFactor
+            let ptPerPx = bounds[i].width / CGFloat(image.width)
+            let origin = bounds[i].origin
+            DispatchQueue.global(qos: .userInitiated).async(group: group) {
+                let d = (try? Detector.detect(image, scale: scale))?.placed(at: origin, pointsPerPixel: ptPerPx, screen: i)
+                lock.lock(); parts[i] = d; lock.unlock()
             }
+        }
+        group.notify(queue: .main) {
+            guard self.session === session else { return }
+            session.load(.merged(parts.compactMap { $0 }))
+            log.notice("read \(images.count, privacy: .public) screen(s) in \(Date().timeIntervalSince(started), format: .fixed(precision: 2), privacy: .public)s, \(session.targets.count, privacy: .public) targets")
+            for v in views { v.needsDisplay = true }
         }
     }
 
     private func close(restoreFocus: Bool) {
-        guard panel != nil else { return }
+        guard isOpen else { return }
         keyTap?.stop(); keyTap = nil
         idleClose?.cancel(); idleClose = nil
-        panel?.orderOut(nil)
-        panel = nil; view = nil; session = nil
+        for p in panels { p.orderOut(nil) }
+        panels = []; views = []; session = nil
         closedAt = Date()
         // Only the fallback moved focus away; with the tap there is nothing to give back.
         if restoreFocus, let app = previousApp, app != NSRunningApplication.current, NSApp.isActive { app.activate() }
@@ -199,12 +230,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if event.keyCode == UInt16(kVK_ANSI_F), event.modifierFlags.contains([.control, .option, .shift, .command]) {
             close(restoreFocus: true); return
         }
+        // Where to show a toast: the screen the copied text was on, else the focused one.
+        let screenIndex = session.copyStart.flatMap { session.detection?.words[$0].screen } ?? session.focusScreen
+        let screen = screens.indices.contains(screenIndex) ? screens[screenIndex] : nil
         switch session.press(KeyPress(event)) {
         case .ignored: break
-        case .redraw: view?.needsDisplay = true
+        case .redraw: for v in views { v.needsDisplay = true }
         case .cancel: close(restoreFocus: true)
         case .act(let action):
-            let screen = self.screen
             close(restoreFocus: !isClick(action))
             // Let the overlay leave the screen before acting on what's underneath.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.perform(action, on: screen) }
@@ -215,10 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .copy = a { return false } else { return true }
     }
 
-    private func global(_ px: CGPoint) -> CGPoint {
-        CGPoint(x: displayBounds.minX + px.x * ptPerPx, y: displayBounds.minY + px.y * ptPerPx)
-    }
-
+    /// Points in actions are already global display points.
     private func perform(_ action: HintSession.Action, on screen: NSScreen?) {
         if case .copy(let text) = action {
             NSPasteboard.general.clearContents()
@@ -232,11 +262,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         switch action {
-        case .click(let p, let kind):
-            let point = global(p)
+        case .click(let point, let kind):
             Input.queue.async { Input.click(at: point, kind) }
-        case .selectInApp(let a, let b):
-            let (from, to) = (global(a), global(b))
+        case .selectInApp(let from, let to):
             Input.queue.async {
                 Input.drag(from: from, to: to)
                 Input.commandC()

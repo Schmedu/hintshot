@@ -21,18 +21,21 @@ final class OverlayPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The hints of one screen. The session's coordinates are global points (origin top-left
+/// of the main display); `origin` is where this screen's top-left sits in them.
 final class OverlayView: NSView {
     let session: HintSession
-    /// Screenshot pixels per view point.
-    let pxPerPt: CGFloat
+    let origin: CGPoint
+    let screenIndex: Int
     /// Drawn underneath the hints; only for --render, the live overlay sits over the real screen.
     var background: CGImage?
     var onKey: ((NSEvent) -> Void)?
     var onMouseDown: (() -> Void)?
 
-    init(frame: NSRect, session: HintSession, pxPerPt: CGFloat) {
+    init(frame: NSRect, session: HintSession, origin: CGPoint, screenIndex: Int) {
         self.session = session
-        self.pxPerPt = pxPerPt
+        self.origin = origin
+        self.screenIndex = screenIndex
         super.init(frame: frame)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -42,9 +45,7 @@ final class OverlayView: NSView {
     override func keyDown(with event: NSEvent) { onKey?(event) }
     override func mouseDown(with event: NSEvent) { onMouseDown?() }
 
-    private func pt(_ r: CGRect) -> CGRect {
-        CGRect(x: r.minX / pxPerPt, y: r.minY / pxPerPt, width: r.width / pxPerPt, height: r.height / pxPerPt)
-    }
+    private func pt(_ r: CGRect) -> CGRect { r.offsetBy(dx: -origin.x, dy: -origin.y) }
 
     // Vimium's look.
     private static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
@@ -71,16 +72,18 @@ final class OverlayView: NSView {
         if session.mode == .copy {
             // Faint boxes show what text was read; the picked start word is blue.
             NSColor.systemBlue.withAlphaComponent(0.35).setStroke()
-            for w in d.words {
+            for w in d.words where w.screen == screenIndex {
                 let p = NSBezierPath(roundedRect: pt(w.rect).insetBy(dx: -1.5, dy: -1), xRadius: 2, yRadius: 2)
                 p.lineWidth = 0.5; p.stroke()
             }
-            if let s = session.copyStart {
+            if let s = session.copyStart, d.words[s].screen == screenIndex {
                 Self.selection.setFill()
                 NSBezierPath(roundedRect: pt(d.words[s].rect).insetBy(dx: -2, dy: -1.5), xRadius: 2, yRadius: 2).fill()
             }
         }
-        for i in session.visible { drawLabel(session.codes[i], for: session.targets[i]) }
+        for i in session.visible where session.targets[i].screen == screenIndex {
+            drawLabel(session.codes[i], for: session.targets[i])
+        }
         drawHelp()
     }
 

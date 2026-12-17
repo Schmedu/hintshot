@@ -2,39 +2,77 @@ import CoreGraphics
 import Foundation
 import Vision
 
-/// One recognised word. Rects are in screenshot pixels, origin top-left.
+// Rects are in screenshot pixels (origin top-left) straight out of `Detector.detect`,
+// and in global screen points once `placed(at:pointsPerPixel:screen:)` has moved them.
+
+/// One recognised word.
 public struct Word: Sendable {
     public let text: String
-    public let rect: CGRect
+    public internal(set) var rect: CGRect
     /// Index into `Detection.lines`.
-    public let line: Int
+    public internal(set) var line: Int
     /// UTF-16 range of the word inside its line's text.
     public let range: NSRange
+    public internal(set) var screen = 0
 }
 
 /// One run of text as the OCR saw it; lines are stored in reading order.
 public struct Line: Sendable {
     public let text: String
-    public let rect: CGRect
+    public internal(set) var rect: CGRect
     public internal(set) var words: [Int] = []
+    public internal(set) var screen = 0
 }
 
 /// Words of one line with no wide gap between them: a button label, a menu item, a link.
 public struct Segment: Sendable {
-    public let rect: CGRect
-    public let words: [Int]
+    public internal(set) var rect: CGRect
+    public internal(set) var words: [Int]
+    public internal(set) var screen = 0
+}
+
+public struct Icon: Sendable {
+    public internal(set) var rect: CGRect
+    public internal(set) var screen = 0
 }
 
 public struct Detection: Sendable {
     public var lines: [Line] = []
     public var words: [Word] = []
     public var segments: [Segment] = []
-    public var icons: [CGRect] = []
+    public var icons: [Icon] = []
     public var size: CGSize = .zero
     public init() {}
 
     /// Position of a word in reading order, for comparing two words.
     func order(_ w: Int) -> (Int, Int) { (words[w].line, words[w].range.location) }
+
+    /// Moves a detection from screenshot pixels to global points: `origin + pixels × pointsPerPixel`.
+    public func placed(at origin: CGPoint, pointsPerPixel k: CGFloat, screen: Int) -> Detection {
+        func m(_ r: CGRect) -> CGRect {
+            CGRect(x: origin.x + r.minX * k, y: origin.y + r.minY * k, width: r.width * k, height: r.height * k)
+        }
+        var d = self
+        for i in d.lines.indices { d.lines[i].rect = m(d.lines[i].rect); d.lines[i].screen = screen }
+        for i in d.words.indices { d.words[i].rect = m(d.words[i].rect); d.words[i].screen = screen }
+        for i in d.segments.indices { d.segments[i].rect = m(d.segments[i].rect); d.segments[i].screen = screen }
+        for i in d.icons.indices { d.icons[i].rect = m(d.icons[i].rect); d.icons[i].screen = screen }
+        d.size = CGSize(width: size.width * k, height: size.height * k)
+        return d
+    }
+
+    /// One detection out of several screens' detections, indices renumbered.
+    public static func merged(_ parts: [Detection]) -> Detection {
+        var out = Detection()
+        for p in parts {
+            let lineBase = out.lines.count, wordBase = out.words.count
+            for var l in p.lines { l.words = l.words.map { $0 + wordBase }; out.lines.append(l) }
+            for var w in p.words { w.line += lineBase; out.words.append(w) }
+            for var s in p.segments { s.words = s.words.map { $0 + wordBase }; out.segments.append(s) }
+            out.icons += p.icons
+        }
+        return out
+    }
 }
 
 public enum Detector {
@@ -46,7 +84,7 @@ public enum Detector {
         d.size = CGSize(width: image.width, height: image.height)
         try recognizeText(image, into: &d)
         buildSegments(&d)
-        d.icons = findIcons(image, words: d.words, scale: scale)
+        d.icons = findIcons(image, words: d.words, scale: scale).map { Icon(rect: $0) }
         return d
     }
 

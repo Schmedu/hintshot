@@ -48,22 +48,23 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 
 | Component | File | Role |
 |-----------|------|------|
-| Detector | `Sources/HintshotCore/Detector.swift` | Vision OCR → lines (reading order) and words with boxes; phrases (words split at wide gaps); icons (edge blobs that aren't text) |
+| Detector | `Sources/HintshotCore/Detector.swift` | Vision OCR → lines (reading order) and words with boxes; phrases (words split at wide gaps); icons (edge blobs that aren't text). Per screen in pixels, then placed into global points and merged across screens |
 | Hints | `Sources/HintshotCore/Hints.swift` | Vimium's hint-code algorithm, alphabet `sadfjklewcmpgh` |
 | CopyText | `Sources/HintshotCore/CopyText.swift` | Text between two words; keeps to the column the two words span; widens to whitespace |
 | HintSession | `Sources/HintshotCore/HintSession.swift` | State machine for one overlay: targets, codes, typed keys, modes → actions |
 | AppDelegate | `Sources/Hintshot/AppDelegate.swift` | Menu bar item, hotkey, permissions, capture → overlay → action |
 | Overlay | `Sources/Hintshot/Overlay.swift` | Non-activating full-screen panel and the Vimium-style drawing |
-| Capture | `Sources/Hintshot/Capture.swift` | ScreenCaptureKit screenshot of the display under the mouse, without Hintshot's own windows |
+| Capture | `Sources/Hintshot/Capture.swift` | ScreenCaptureKit screenshots of every display at once, without Hintshot's own windows |
 | Input | `Sources/Hintshot/Input.swift` | Synthetic clicks, drags, ⌘C (CGEvent) on a background queue; waits for ⇧/⌥/⌘ to be released; logs to `com.schmedu.hintshot` |
 | HotKey | `Sources/Hintshot/HotKey.swift` | Carbon global hotkey (needs no permission) |
 | KeyTap | `Sources/Hintshot/KeyTap.swift` | Event tap that takes the keys while the hints are up, so focus never leaves the app underneath |
 | Toast | `Sources/Hintshot/Toast.swift` | Short message at the bottom of the screen |
 | SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
 
-Flow: hotkey → screenshot of the display under the mouse → overlay shows "Reading the
-screen…" → detection on a background queue (~0.7 s on a full Retina screen) → labels →
-keys → overlay closes → action on the real screen.
+Flow: hotkey → screenshots of all displays → one overlay per screen shows "Reading the
+screen…" → detection of every screen in parallel (~0.7 s for one Retina screen, ~1.2 s for
+two) → one session over all screens, in global points → labels → keys → overlays close →
+action on the real screen.
 
 ---
 
@@ -84,7 +85,8 @@ keys → overlay closes → action on the real screen.
 
 | # | Feature | Status |
 |---|---------|--------|
-| 1 | Hyper+F (Caps Lock → ⌃⌥⇧⌘ via Karabiner, + F) opens hints on the display under the mouse; again closes them | 🟡 moved from ⌥⇧Space, which ✅ worked |
+| 1 | Hyper+F (Caps Lock → ⌃⌥⇧⌘ via Karabiner, + F) opens hints on every screen at once; again closes them | 🟡 Hyper+F and all screens new; one screen under the mouse ✅ worked |
+| 7 | The screen with the active window (else the mouse's) gets the shortest codes; the other screen may need a third letter | 🟡 logic tested |
 | 2 | Typing a hint clicks the centre of the target | ✅ |
 | 3 | ⇧ on the last letter → right-click; ⌥ → move the mouse there (hover); ⌘ → double-click (waits until ⌘ is let go, so the app sees a plain double-click) | 🟡 |
 | 6 | Clicks land like real ones: focus never leaves the app, pointer arrives first, 40 ms between press and release | ✅ System Settings ‹ works first try |
@@ -99,6 +101,7 @@ keys → overlay closes → action on the real screen.
 | 2 | Pick the first word, then the last: the text in between goes to the clipboard | 🟡 logic ✅ (tests + `--render`), live clipboard not yet |
 | 3 | Stays in one column: lines beside the selection (other cards) are skipped | ✅ tests + Chrome screenshot |
 | 4 | ⏎ after the first word copies just that word; ⌫ un-picks it | 🟡 |
+| 7 | Picking the first word narrows the hints to its screen, re-coded shorter | 🟡 logic tested |
 | 5 | ⇧ on the last word: drag-select in the real app and ⌘C instead (exact text, no OCR errors) | 🟡 |
 | 6 | Toast shows what was copied | 🟡 |
 
@@ -134,6 +137,7 @@ keys → overlay closes → action on the real screen.
 - OCR confuses look-alike glyphs (capital I / lowercase l in Helvetica). Use ⇧ copy (select in the app) when exact characters matter.
 - Icon detection is a heuristic: it misses low-contrast icons and labels decorative ones.
 - Labels can overlap on dense text; typing the first letter thins them out.
+- Two screens take ~1.2 s to read instead of ~0.7 s for one (Vision runs them partly in parallel).
 - macOS asks again every so often whether Hintshot may keep recording the screen (Sequoia+ behaviour for all screen-capture apps).
 - After granting Screen Recording the app may need a quit and reopen before captures work.
 
@@ -145,7 +149,6 @@ keys → overlay closes → action on the real screen.
 - 💡 A trained UI-element detector (OmniParser-style) instead of the edge heuristic.
 - 💡 Use the accessibility tree where an app has one, screenshots everywhere else.
 - 💡 Scroll mode (hint a scroll area, j/k to scroll).
-- 💡 Hint all displays at once.
 - 💡 Line-then-word picking for very dense text.
 
 ---
@@ -153,6 +156,7 @@ keys → overlay closes → action on the real screen.
 ## 7. Verification owed
 
 - Hyper+F opens and closes the hints; in Finder, check whether Hintshot or Alfred's NewFile gets it.
+- With the MacBook and the Dell: labels on both screens, lined up with what they label on the Dell too; the screen with the active window has the two-letter codes; a click on the other screen lands.
 - Type a hint: the click lands on the target, on the MacBook screen and on the Dell.
 - ⇧ / ⌥ / ⌘ variants do right-click / hover / double-click.
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
@@ -163,6 +167,7 @@ keys → overlay closes → action on the real screen.
 
 ## Changelog
 
+- 2026-12-17 — Hints on all screens at once (no more moving the mouse to the right screen); the active window's screen gets the shortest codes; copy mode narrows to the first word's screen.
 - 2026-12-17 — Hotkey moved to Hyper+F (was ⌥⇧Space).
 - 2026-12-17 — Clicks no longer get lost: keys are read through an event tap so focus never leaves the app (System Settings ‹ needed a second click), ⇧/⌥/⌘ are let go before the click, press and release 40 ms apart.
 - 2026-12-17 — First version: menu bar app, ⌥⇧Space hints from a screenshot (OCR words, phrases, icons), click / right-click / hover / double-click, copy mode with column-aware text and select-in-app, `--render` self-test, unit tests.

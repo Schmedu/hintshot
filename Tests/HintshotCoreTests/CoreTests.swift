@@ -84,3 +84,43 @@ private func word(_ text: String, _ d: Detection) throws -> Int {
     for c in first { last = s.press(KeyPress(char: c, shift: true)) }
     guard case .act(.click(_, .right)) = last else { Issue.record("expected a right-click, got \(last)"); return }
 }
+
+// MARK: Several screens
+
+/// The two-column image twice, as two Retina screens side by side.
+private func twoScreens() throws -> Detection {
+    let image = twoColumns()
+    let one = try Detector.detect(image, scale: 2)
+    return .merged([one.placed(at: .zero, pointsPerPixel: 0.5, screen: 0),
+                    one.placed(at: CGPoint(x: 900, y: 0), pointsPerPixel: 0.5, screen: 1)])
+}
+
+@Test func mergedScreensKeepTheirOwnCoordinates() throws {
+    let d = try twoScreens()
+    #expect(d.words.count % 2 == 0)
+    let half = d.words.count / 2
+    #expect(d.words[0].screen == 0 && d.words[half].screen == 1)
+    #expect(abs(d.words[half].rect.minX - d.words[0].rect.minX - 900) < 0.01)
+    #expect(d.words[half].line == d.words[0].line + d.lines.count / 2)
+}
+
+@Test func focusedScreenGetsTheShortestCodes() throws {
+    let d = try twoScreens()
+    let s = HintSession(mode: .copy, focusScreen: 1)
+    s.load(d)
+    let focused = s.codes.indices.filter { s.targets[$0].screen == 1 }.map { s.codes[$0].count }
+    let other = s.codes.indices.filter { s.targets[$0].screen == 0 }.map { s.codes[$0].count }
+    #expect(focused.max()! <= other.min()!)
+}
+
+@Test func copyStartNarrowsHintsToItsScreen() throws {
+    let d = try twoScreens()
+    let s = HintSession(mode: .copy, focusScreen: 0)
+    s.load(d)
+    let onScreen1 = try #require(s.targets.indices.first { s.targets[$0].screen == 1 })
+    for c in s.codes[onScreen1] { _ = s.press(KeyPress(char: c)) }
+    #expect(s.copyStart != nil)
+    #expect(s.targets.allSatisfy { $0.screen == 1 })
+    _ = s.press(KeyPress(special: .backspace))   // un-pick: both screens again
+    #expect(Set(s.targets.map(\.screen)) == [0, 1])
+}

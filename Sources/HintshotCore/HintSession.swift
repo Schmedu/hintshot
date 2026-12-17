@@ -16,9 +16,9 @@ public struct KeyPress: Sendable {
     }
 }
 
-/// One round of hints over one screenshot: which targets have which codes,
+/// One round of hints over one or more screens: which targets have which codes,
 /// what has been typed, and what to do once a hint is complete.
-/// Points are screenshot pixels, origin top-left.
+/// Points are in the detection's coordinates (global screen points in the app).
 public final class HintSession {
     public enum Mode: Sendable { case click, copy }
     public enum ClickKind: Sendable { case left, right, double, hover }
@@ -34,6 +34,7 @@ public final class HintSession {
         public enum Kind: Sendable { case word(Int), segment(Int), icon(Int) }
         public let kind: Kind
         public let rect: CGRect
+        public let screen: Int
         public var isText: Bool { if case .icon = kind { return false } else { return true } }
     }
 
@@ -47,7 +48,13 @@ public final class HintSession {
     /// Copy mode: the word picked as the start of the selection.
     public private(set) var copyStart: Int?
 
-    public init(mode: Mode) { self.mode = mode }
+    /// The screen whose targets get the shortest codes: where the active window is.
+    public let focusScreen: Int
+
+    public init(mode: Mode, focusScreen: Int = 0) {
+        self.mode = mode
+        self.focusScreen = focusScreen
+    }
 
     public func load(_ d: Detection) {
         detection = d
@@ -77,7 +84,7 @@ public final class HintSession {
         switch k.special {
         case .backspace:
             if !typed.isEmpty { typed.removeLast(); return .redraw }
-            if copyStart != nil { copyStart = nil; return .redraw }
+            if copyStart != nil { copyStart = nil; rebuild(); return .redraw }
             return .ignored
         case .tab:
             guard mode == .click else { return .ignored }
@@ -116,7 +123,8 @@ public final class HintSession {
             return .act(.click(CGPoint(x: t.rect.midX, y: t.rect.midY), kind))
         case .copy:
             guard case .word(let w) = t.kind else { return .ignored }
-            guard let s = copyStart else { copyStart = w; return .redraw }
+            // The first word picks the screen: only its words keep (now shorter) hints.
+            guard let s = copyStart else { copyStart = w; rebuild(); return .redraw }
             guard k.shift else { return .act(.copy(CopyText.text(from: s, to: w, in: d))) }
             let (a, b) = d.order(s) <= d.order(w) ? (d.words[s].rect, d.words[w].rect) : (d.words[w].rect, d.words[s].rect)
             return .act(.selectInApp(from: CGPoint(x: a.minX + 1, y: a.midY), to: CGPoint(x: b.maxX - 1, y: b.midY)))
@@ -126,17 +134,25 @@ public final class HintSession {
     private func rebuild() {
         typed = ""
         guard let d = detection else { targets = []; codes = []; return }
+        let words = d.words.indices.map { Target(kind: .word($0), rect: d.words[$0].rect, screen: d.words[$0].screen) }
         var list: [Target]
         switch mode {
         case .copy:
-            list = d.words.indices.map { Target(kind: .word($0), rect: d.words[$0].rect) }
+            let screen = copyStart.map { d.words[$0].screen }
+            list = words.filter { screen == nil || $0.screen == screen }
         case .click:
             list = byWord
-                ? d.words.indices.map { Target(kind: .word($0), rect: d.words[$0].rect) }
-                : d.segments.indices.map { Target(kind: .segment($0), rect: d.segments[$0].rect) }
-            list += d.icons.indices.map { Target(kind: .icon($0), rect: d.icons[$0]) }
+                ? words
+                : d.segments.indices.map { Target(kind: .segment($0), rect: d.segments[$0].rect, screen: d.segments[$0].screen) }
+            list += d.icons.indices.map { Target(kind: .icon($0), rect: d.icons[$0].rect, screen: d.icons[$0].screen) }
         }
-        targets = Detector.readingOrder(list.map(\.rect)).map { list[$0] }
-        codes = Hints.codes(count: targets.count)
+        let ordered = Detector.readingOrder(list.map(\.rect)).map { list[$0] }
+        targets = ordered.filter { $0.screen == focusScreen } + ordered.filter { $0.screen != focusScreen }
+        var c = Hints.codes(count: targets.count)
+        if Set(targets.map(\.screen)).count > 1 {
+            // Shortest codes first, so the focused screen (listed first) gets them.
+            c = c.enumerated().sorted { ($0.element.count, $0.offset) < ($1.element.count, $1.offset) }.map(\.element)
+        }
+        codes = c
     }
 }
