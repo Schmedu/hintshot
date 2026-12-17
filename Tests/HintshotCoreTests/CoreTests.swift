@@ -1,0 +1,86 @@
+import AppKit
+import CoreText
+import Testing
+@testable import HintshotCore
+
+// MARK: Hint codes
+
+@Test(arguments: [1, 5, 14, 15, 100, 196, 197, 500])
+func codesArePrefixFreeAndShort(count: Int) {
+    let codes = Hints.codes(count: count)
+    #expect(codes.count == count)
+    #expect(Set(codes).count == count)
+    for a in codes { for b in codes where a != b { #expect(!b.hasPrefix(a)) } }
+    let longest = codes.map(\.count).max() ?? 0
+    #expect(longest <= (count <= 14 ? 1 : count <= 196 ? 2 : 3))
+}
+
+// MARK: Copy text widening
+
+@Test func sliceWidensToWhitespace() {
+    #expect(CopyText.slice("Pay $47/monthly now", from: 5, to: 7) == "$47/monthly")
+    #expect(CopyText.slice("know what you'll pay.", from: 17, to: 20) == "pay.")
+    #expect(CopyText.slice("one", from: 0, to: 3) == "one")
+}
+
+// MARK: End to end on a rendered image (real OCR)
+
+/// Two columns of text at Retina size, like two cards side by side.
+private func twoColumns() -> CGImage {
+    let W = 1800, H = 520
+    let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    let font = CTFontCreateWithName("Helvetica" as CFString, 40, nil)
+    let rows = [("Alpha beta gamma", "Zeta eta theta"), ("Delta epsilon", "Omega kappa"), ("Lambda mu", "Nu xi omicron")]
+    for (i, row) in rows.enumerated() {
+        for (x, text) in [(80, row.0), (1000, row.1)] {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                kCTFontAttributeName as NSAttributedString.Key: font,
+                kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0, green: 0, blue: 0, alpha: 1)]))
+            ctx.textPosition = CGPoint(x: x, y: H - 120 - i * 130)
+            CTLineDraw(line, ctx)
+        }
+    }
+    return ctx.makeImage()!
+}
+
+private func word(_ text: String, _ d: Detection) throws -> Int {
+    try #require(d.words.firstIndex { $0.text.lowercased() == text.lowercased() })
+}
+
+@Test func copyStaysInsideOneColumn() throws {
+    let d = try Detector.detect(twoColumns(), scale: 2)
+    let text = CopyText.text(from: try word("beta", d), to: try word("mu", d), in: d)
+    #expect(text == "beta gamma\nDelta epsilon\nLambda mu")
+    // Picking the end first gives the same text.
+    #expect(CopyText.text(from: try word("mu", d), to: try word("beta", d), in: d) == text)
+}
+
+@Test func sessionCopyFlow() throws {
+    let d = try Detector.detect(twoColumns(), scale: 2)
+    let s = HintSession(mode: .copy)
+    s.load(d)
+    func code(_ w: String) throws -> String {
+        let i = try word(w, d)
+        let t = try #require(s.targets.firstIndex { if case .word(i) = $0.kind { return true } else { return false } })
+        return s.codes[t]
+    }
+    var last = HintSession.Outcome.ignored
+    for c in try code("eta") + code("kappa") { last = s.press(KeyPress(char: c)) }
+    #expect(last == .act(.copy("eta theta\nOmega kappa")))
+}
+
+@Test func clickModeTargetsPhrasesAndTabSplitsWords() throws {
+    let d = try Detector.detect(twoColumns(), scale: 2)
+    let s = HintSession(mode: .click)
+    s.load(d)
+    #expect(s.targets.count == 6)            // one per phrase
+    _ = s.press(KeyPress(special: .tab))
+    #expect(s.targets.count == d.words.count) // one per word
+    let first = s.codes[0]
+    var last = HintSession.Outcome.ignored
+    for c in first { last = s.press(KeyPress(char: c, shift: true)) }
+    guard case .act(.click(_, .right)) = last else { Issue.record("expected a right-click, got \(last)"); return }
+}

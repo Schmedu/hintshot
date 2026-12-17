@@ -1,0 +1,163 @@
+# Hintshot — Product Requirements Document
+
+Vimium for the whole Mac, working only from screenshots: press a hotkey, every word,
+button and icon on the screen gets a short letter code, type it to click there or to
+copy text.
+
+- **Repo:** `~/WebStormProjects/hintshot` (SwiftPM, AppKit, Vision, ScreenCaptureKit)
+- **Last updated:** 2026-12-17  ·  history in [§ Changelog](#changelog)
+- **Build:** `Scripts/build.sh` → `build/Hintshot.app`, signed with the Developer ID (stable signature, so Screen Recording / Accessibility grants survive rebuilds)
+- **Test:** `swift test` (hint codes, copy logic, real OCR on a rendered two-column image, session key flows)
+- **Try without the screen:** `$(swift build -c release --show-bin-path)/Hintshot --render <in.png> <out.png> [click|copy] [keys]` writes the overlay over a screenshot file and prints what the keys would do
+- **Run / deploy:** `Scripts/build.sh --install` → copies to `/Applications/Hintshot.app` and relaunches it
+- **Bundle id:** `com.schmedu.hintshot` · menu bar only (`LSUIElement`)
+
+---
+
+## Status legend
+
+| Mark | Meaning |
+|------|---------|
+| ✅ | Seen working |
+| 🟡 | Built, not yet verified |
+| 🔧 | Works with a known rough edge |
+| 💡 | Proposed, not built |
+
+---
+
+## 1. Vision & goals
+
+Homerow, Shortcat and Vimac read the macOS accessibility tree, so they go blind wherever
+an app doesn't expose one: canvas apps, games, remote desktops, video, many Electron apps.
+Hintshot only looks at pixels, so it works on anything that is on screen, and it can copy
+text that isn't selectable at all (images, video, PDFs as pictures, screen shares).
+
+**Goals**
+- One hotkey, labels in well under a second, one or two keystrokes to act.
+- Click anything: text, buttons, icons.
+- Copy any visible text by picking its first and last word.
+- All on-device (Apple Vision), nothing leaves the Mac.
+
+**Non-goals (for now)**
+- Scrolling, typing into fields, multi-display hinting at once.
+- Distributing it (notarisation, updates).
+
+---
+
+## 2. Architecture
+
+| Component | File | Role |
+|-----------|------|------|
+| Detector | `Sources/HintshotCore/Detector.swift` | Vision OCR → lines (reading order) and words with boxes; phrases (words split at wide gaps); icons (edge blobs that aren't text) |
+| Hints | `Sources/HintshotCore/Hints.swift` | Vimium's hint-code algorithm, alphabet `sadfjklewcmpgh` |
+| CopyText | `Sources/HintshotCore/CopyText.swift` | Text between two words; keeps to the column the two words span; widens to whitespace |
+| HintSession | `Sources/HintshotCore/HintSession.swift` | State machine for one overlay: targets, codes, typed keys, modes → actions |
+| AppDelegate | `Sources/Hintshot/AppDelegate.swift` | Menu bar item, hotkey, permissions, capture → overlay → action |
+| Overlay | `Sources/Hintshot/Overlay.swift` | Non-activating full-screen panel and the Vimium-style drawing |
+| Capture | `Sources/Hintshot/Capture.swift` | ScreenCaptureKit screenshot of the display under the mouse, without Hintshot's own windows |
+| Input | `Sources/Hintshot/Input.swift` | Synthetic clicks, drags, ⌘C (CGEvent) |
+| HotKey | `Sources/Hintshot/HotKey.swift` | Carbon global hotkey (needs no permission) |
+| Toast | `Sources/Hintshot/Toast.swift` | Short message at the bottom of the screen |
+| SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
+
+Flow: hotkey → screenshot of the display under the mouse → overlay shows "Reading the
+screen…" → detection on a background queue (~0.7 s on a full Retina screen) → labels →
+keys → overlay closes → action on the real screen.
+
+---
+
+## 3. Features
+
+### 3.1 Hints
+
+| # | Feature | Status |
+|---|---------|--------|
+| 1 | OCR of every word with its box (Vision, accurate, language auto-detect) | ✅ seen on a Chrome screenshot (163 words) |
+| 2 | Phrases: words of a line split at wide gaps (buttons, menu items, links) | ✅ |
+| 3 | Icon detection: edge blobs 9–56 pt that aren't text, not touching the screen edge | 🔧 finds toolbar/card icons and checkmarks; can't tell clickable from decorative |
+| 4 | Misread ✓ ("V Unlimited…") dropped from the text, ✓ becomes an icon | ✅ |
+| 5 | Vimium hint codes: shortest prefix-free codes, first letters spread out | ✅ |
+| 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | 🟡 drawing seen in `--render`, live typing not yet |
+
+### 3.2 Click mode (hotkey)
+
+| # | Feature | Status |
+|---|---------|--------|
+| 1 | ⌥⇧Space opens hints on the display under the mouse; again closes them | 🟡 |
+| 2 | Typing a hint clicks the centre of the target | 🟡 point checked in `--render`, real click not yet |
+| 3 | ⇧ on the last letter → right-click; ⌥ → move the mouse there (hover); ⌘ → double-click | 🟡 |
+| 4 | Tab switches phrases ↔ single words | 🟡 logic tested |
+| 5 | Esc, or clicking anywhere, closes without acting | 🟡 |
+
+### 3.3 Copy mode (V inside the hints)
+
+| # | Feature | Status |
+|---|---------|--------|
+| 1 | V switches to copy mode: a hint on every word, faint boxes show what was read | 🟡 drawing seen in `--render` |
+| 2 | Pick the first word, then the last: the text in between goes to the clipboard | 🟡 logic ✅ (tests + `--render`), live clipboard not yet |
+| 3 | Stays in one column: lines beside the selection (other cards) are skipped | ✅ tests + Chrome screenshot |
+| 4 | ⏎ after the first word copies just that word; ⌫ un-picks it | 🟡 |
+| 5 | ⇧ on the last word: drag-select in the real app and ⌘C instead (exact text, no OCR errors) | 🟡 |
+| 6 | Toast shows what was copied | 🟡 |
+
+### 3.4 App
+
+| # | Feature | Status |
+|---|---------|--------|
+| 1 | Menu bar icon: Show Hints, Copy Text, permission status with links to Settings, Open at Login, Quit | 🟡 |
+| 2 | Asks for Screen Recording on first launch; Accessibility the first time it has to click | 🟡 |
+| 3 | Overlay is a non-activating panel (the app underneath stays active); falls back to activating if it doesn't get the keys | 🟡 |
+
+---
+
+## 4. Keys
+
+| Key | Where | Does |
+|-----|-------|------|
+| ⌥⇧Space | anywhere | open / close the hints (Homerow has ⌘⇧Space, input switching has ⌃⌥Space) |
+| letters `s a d f j k l e w c m p g h` | hints | type a hint |
+| ⇧ / ⌥ / ⌘ + last letter | click mode | right-click / hover / double-click |
+| Tab | click mode | phrases ↔ single words |
+| V | hints | click mode ↔ copy mode |
+| ⏎ | copy mode, first word picked | copy just that word |
+| ⇧ + last letter | copy mode | select in the real app + ⌘C |
+| ⌫ | hints | delete a typed letter / un-pick the first word |
+| Esc | hints | close |
+
+---
+
+## 5. Known issues
+
+- OCR confuses look-alike glyphs (capital I / lowercase l in Helvetica). Use ⇧ copy (select in the app) when exact characters matter.
+- Icon detection is a heuristic: it misses low-contrast icons and labels decorative ones.
+- Labels can overlap on dense text; typing the first letter thins them out.
+- macOS asks again every so often whether Hintshot may keep recording the screen (Sequoia+ behaviour for all screen-capture apps).
+- After granting Screen Recording the app may need a quit and reopen before captures work.
+
+---
+
+## 6. Backlog
+
+- 💡 Configurable hotkey and alphabet.
+- 💡 A trained UI-element detector (OmniParser-style) instead of the edge heuristic.
+- 💡 Use the accessibility tree where an app has one, screenshots everywhere else.
+- 💡 Scroll mode (hint a scroll area, j/k to scroll).
+- 💡 Hint all displays at once.
+- 💡 Line-then-word picking for very dense text.
+
+---
+
+## 7. Verification owed
+
+- Press ⌥⇧Space in a real app: labels appear in under a second and the keys reach the overlay (non-activating panel).
+- Type a hint: the click lands on the target, on the MacBook screen and on the Dell.
+- ⇧ / ⌥ / ⌘ variants do right-click / hover / double-click.
+- V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
+- Permission prompts: Screen Recording on first launch, Accessibility on first click; the menu shows both as allowed afterwards.
+- Open at Login toggles.
+
+---
+
+## Changelog
+
+- 2026-12-17 — First version: menu bar app, ⌥⇧Space hints from a screenshot (OCR words, phrases, icons), click / right-click / hover / double-click, copy mode with column-aware text and select-in-app, `--render` self-test, unit tests.
