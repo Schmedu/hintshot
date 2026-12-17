@@ -55,8 +55,9 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | AppDelegate | `Sources/Hintshot/AppDelegate.swift` | Menu bar item, hotkey, permissions, capture → overlay → action |
 | Overlay | `Sources/Hintshot/Overlay.swift` | Non-activating full-screen panel and the Vimium-style drawing |
 | Capture | `Sources/Hintshot/Capture.swift` | ScreenCaptureKit screenshot of the display under the mouse, without Hintshot's own windows |
-| Input | `Sources/Hintshot/Input.swift` | Synthetic clicks, drags, ⌘C (CGEvent) |
+| Input | `Sources/Hintshot/Input.swift` | Synthetic clicks, drags, ⌘C (CGEvent) on a background queue; waits for ⇧/⌥/⌘ to be released; logs to `com.schmedu.hintshot` |
 | HotKey | `Sources/Hintshot/HotKey.swift` | Carbon global hotkey (needs no permission) |
+| KeyTap | `Sources/Hintshot/KeyTap.swift` | Event tap that takes the keys while the hints are up, so focus never leaves the app underneath |
 | Toast | `Sources/Hintshot/Toast.swift` | Short message at the bottom of the screen |
 | SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
 
@@ -85,7 +86,8 @@ keys → overlay closes → action on the real screen.
 |---|---------|--------|
 | 1 | ⌥⇧Space opens hints on the display under the mouse; again closes them | 🟡 |
 | 2 | Typing a hint clicks the centre of the target | 🟡 point checked in `--render`, real click not yet |
-| 3 | ⇧ on the last letter → right-click; ⌥ → move the mouse there (hover); ⌘ → double-click | 🟡 |
+| 3 | ⇧ on the last letter → right-click; ⌥ → move the mouse there (hover); ⌘ → double-click (waits until ⌘ is let go, so the app sees a plain double-click) | 🟡 |
+| 6 | Clicks land like real ones: focus never leaves the app, pointer arrives first, 40 ms between press and release | 🟡 fix for System Settings ‹ needing a second click |
 | 4 | Tab switches phrases ↔ single words | 🟡 logic tested |
 | 5 | Esc, or clicking anywhere, closes without acting | 🟡 |
 
@@ -106,7 +108,8 @@ keys → overlay closes → action on the real screen.
 |---|---------|--------|
 | 1 | Menu bar icon: Show Hints, Copy Text, permission status with links to Settings, Open at Login, Quit | 🟡 |
 | 2 | Asks for Screen Recording on first launch; Accessibility the first time it has to click | 🟡 |
-| 3 | Overlay is a non-activating panel (the app underneath stays active); falls back to activating if it doesn't get the keys | 🟡 |
+| 3 | Keys come through an event tap while the hints are up; the overlay never takes focus and lets mouse clicks through (a click closes the hints). Without Accessibility it falls back to a key window | 🟡 |
+| 4 | Hints close themselves after 60 s without a key press (the tap holds the keyboard) | 🟡 |
 
 ---
 
@@ -151,6 +154,8 @@ keys → overlay closes → action on the real screen.
 
 - Press ⌥⇧Space in a real app: labels appear in under a second and the keys reach the overlay (non-activating panel).
 - Type a hint: the click lands on the target, on the MacBook screen and on the Dell.
+- System Settings: the ‹ back button works on the first try, every time (was: sometimes needed a second click).
+- `log show --last 10m --predicate 'subsystem == "com.schmedu.hintshot"' --info` says "keys via event tap" when the hints open.
 - ⇧ / ⌥ / ⌘ variants do right-click / hover / double-click.
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
 - Permission prompts: Screen Recording on first launch, Accessibility on first click; the menu shows both as allowed afterwards.
@@ -160,4 +165,5 @@ keys → overlay closes → action on the real screen.
 
 ## Changelog
 
+- 2026-12-17 — Clicks no longer get lost: keys are read through an event tap so focus never leaves the app (System Settings ‹ needed a second click), ⇧/⌥/⌘ are let go before the click, press and release 40 ms apart.
 - 2026-12-17 — First version: menu bar app, ⌥⇧Space hints from a screenshot (OCR words, phrases, icons), click / right-click / hover / double-click, copy mode with column-aware text and select-in-app, `--render` self-test, unit tests.

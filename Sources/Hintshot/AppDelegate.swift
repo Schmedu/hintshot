@@ -19,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var ptPerPx: CGFloat = 0.5
     private var previousApp: NSRunningApplication?
     private var capturing = false
+    private var keyTap: KeyTap?
+    private var idleClose: DispatchWorkItem?
+    private var closedAt = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -95,7 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func toggle(_ mode: HintSession.Mode) {
         if panel != nil { close(restoreFocus: true); return }
-        guard !capturing else { return }
+        // The tap may already have closed the hints on this same key press.
+        guard !capturing, Date().timeIntervalSince(closedAt) > 0.4 else { return }
         guard CGPreflightScreenCaptureAccess() else {
             CGRequestScreenCaptureAccess()
             toast.show("Allow Hintshot under Screen Recording in System Settings, then quit and reopen it.", seconds: 5)
@@ -123,19 +127,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let panel = OverlayPanel(screen: screen)
         let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), session: session,
                                pxPerPt: CGFloat(image.width) / screen.frame.width)
-        view.onKey = { [weak self] e in self?.handle(e) }
-        view.onMouseDown = { [weak self] in self?.close(restoreFocus: false) }
         panel.contentView = view
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(view)
-        // A non-activating panel normally gets the keys; if it didn't become key, activate as a fallback.
-        DispatchQueue.main.async {
-            if !panel.isKeyWindow {
-                NSApp.activate(ignoringOtherApps: true)
-                panel.makeKeyAndOrderFront(nil)
-                panel.makeFirstResponder(view)
+
+        // Preferred: an event tap reads the keys, the overlay never takes focus, so the app
+        // underneath stays key and a click lands like a real one (a window that lost focus
+        // spends the first click on getting it back, and buttons like System Settings' ‹ ignore it).
+        let tap = KeyTap()
+        tap.onKey = { [weak self] e in self?.handle(e) }
+        tap.onMouseDown = { [weak self] in self?.close(restoreFocus: false) }
+        if Input.allowed, tap.start() {
+            keyTap = tap
+            panel.ignoresMouseEvents = true
+            panel.orderFrontRegardless()
+            log.info("hints open, keys via event tap; focus stays with \(self.previousApp?.localizedName ?? "?", privacy: .public)")
+        } else {
+            // No Accessibility yet: the overlay has to take the keys itself.
+            view.onKey = { [weak self] e in self?.handle(e) }
+            view.onMouseDown = { [weak self] in self?.close(restoreFocus: false) }
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(view)
+            DispatchQueue.main.async {
+                if !panel.isKeyWindow {
+                    NSApp.activate(ignoringOtherApps: true)
+                    panel.makeKeyAndOrderFront(nil)
+                    panel.makeFirstResponder(view)
+                }
             }
+            log.info("hints open, keys via key window (no Accessibility)")
         }
+        resetIdleClose()
 
         self.panel = panel; self.view = view; self.session = session; self.screen = screen
         displayBounds = CGDisplayBounds(display)
@@ -152,13 +172,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func close(restoreFocus: Bool) {
+        guard panel != nil else { return }
+        keyTap?.stop(); keyTap = nil
+        idleClose?.cancel(); idleClose = nil
         panel?.orderOut(nil)
         panel = nil; view = nil; session = nil
-        if restoreFocus, let app = previousApp, app != NSRunningApplication.current { app.activate() }
+        closedAt = Date()
+        // Only the fallback moved focus away; with the tap there is nothing to give back.
+        if restoreFocus, let app = previousApp, app != NSRunningApplication.current, NSApp.isActive { app.activate() }
+    }
+
+    /// Safety net: the tap holds the keyboard, so hints left open close themselves after a minute.
+    private func resetIdleClose() {
+        idleClose?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.close(restoreFocus: true) }
+        idleClose = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
     }
 
     private func handle(_ event: NSEvent) {
         guard let session else { return }
+        resetIdleClose()
+        // The tap sees the hotkey before Carbon does: ⌥⇧Space closes the hints.
+        if event.keyCode == UInt16(kVK_Space), event.modifierFlags.contains([.option, .shift]) {
+            close(restoreFocus: true); return
+        }
         switch session.press(KeyPress(event)) {
         case .ignored: break
         case .redraw: view?.needsDisplay = true
@@ -167,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let screen = self.screen
             close(restoreFocus: !isClick(action))
             // Let the overlay leave the screen before acting on what's underneath.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { self.perform(action, on: screen) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.perform(action, on: screen) }
         }
     }
 
@@ -193,13 +231,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         switch action {
         case .click(let p, let kind):
-            Input.click(at: global(p), kind)
+            let point = global(p)
+            Input.queue.async { Input.click(at: point, kind) }
         case .selectInApp(let a, let b):
-            Input.drag(from: global(a), to: global(b))
-            Input.commandC()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                let text = NSPasteboard.general.string(forType: .string) ?? ""
-                self.toast.show("Selected in the app · copied “\(self.preview(text))”", on: screen)
+            let (from, to) = (global(a), global(b))
+            Input.queue.async {
+                Input.drag(from: from, to: to)
+                Input.commandC()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    let text = NSPasteboard.general.string(forType: .string) ?? ""
+                    self.toast.show("Selected in the app · copied “\(self.preview(text))”", on: screen)
+                }
             }
         case .copy:
             break
