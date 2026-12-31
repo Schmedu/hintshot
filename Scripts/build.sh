@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Hintshot.app.
 #   --install   put it in /Applications and relaunch it
-# The build number is the commit count.
+# The build number is the commit count. SIGN_IDENTITY picks a certificate (- for none).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,7 +24,8 @@ done
 
 # A stable signature keeps Screen Recording, Accessibility and the login item granted across rebuilds.
 IDENTITIES="$(security find-identity -v -p codesigning || true)"
-IDENTITY="$(printf '%s' "$IDENTITIES" | grep -o '"Developer ID Application:[^"]*"' | head -1 | tr -d '"' || true)"
+IDENTITY="${SIGN_IDENTITY:-}"
+[[ -z "$IDENTITY" ]] && IDENTITY="$(printf '%s' "$IDENTITIES" | grep -o '"Developer ID Application:[^"]*"' | head -1 | tr -d '"' || true)"
 [[ -z "$IDENTITY" ]] && IDENTITY="$(printf '%s' "$IDENTITIES" | grep -o '"Apple Development:[^"]*"' | head -1 | tr -d '"' || true)"
 [[ -z "$IDENTITY" ]] && IDENTITY="-"
 
@@ -70,7 +71,11 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 echo "▸ Signing"
 codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
-echo "  signed with: $IDENTITY"
+if [[ "$IDENTITY" == "-" ]]; then
+    echo "  no certificate found: macOS asks for the permissions again after every rebuild"
+else
+    echo "  signed with: $IDENTITY"
+fi
 
 if [[ $INSTALL -eq 1 ]]; then
     echo "▸ Installing to /Applications"

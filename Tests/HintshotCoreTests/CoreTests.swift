@@ -15,6 +15,21 @@ func codesArePrefixFreeAndShort(count: Int) {
     #expect(longest <= (count <= 14 ? 1 : count <= 196 ? 2 : 3))
 }
 
+// MARK: Hotkey
+
+@Test func hotkeysAreReadFromText() throws {
+    let space = try #require(HotKeyCombo("Opt + Shift + Space"))
+    #expect(space.keyCode == 49 && space.modifiers == [.option, .shift] && space.label == "⌥⇧Space")
+    #expect(HotKeyCombo("ctrl+opt+shift+cmd+f") == .standard)
+    #expect(HotKeyCombo.standard.keyCode == 3 && HotKeyCombo.standard.label == "Hyper+F")
+    #expect(HotKeyCombo("f13")?.label == "F13")
+}
+
+@Test(arguments: ["", "f", "shift+f", "cmd", "cmd+", "opt+nope", "hipper+f"])
+func hotkeysThatWouldBreakTypingOrMakeNoSenseAreRefused(text: String) {
+    #expect(HotKeyCombo(text) == nil)
+}
+
 // MARK: Copy text widening
 
 @Test func sliceWidensToWhitespace() {
@@ -89,7 +104,7 @@ private func word(_ text: String, _ d: Detection) throws -> Int {
 }
 
 @Test func eachPhraseHasOneHintAfterBothPasses() throws {
-    let image = columns([("@copypastecorpo", "Business & finance"), ("Replying to @eddie", "src/main/app")])
+    let image = columns([("@sample_account", "Business & finance"), ("Replying to @someone", "src/main/app")])
     let s = HintSession(mode: .click)
     for pass in [Detector.Pass.quick, .full] {
         s.add(try Detector.detect(image, scale: 2, pass: pass).placed(at: .zero, pointsPerPixel: 0.5, screen: 0), screen: 0, pass: pass)
@@ -218,13 +233,13 @@ private func row(_ words: [(String, CGRect)], icons: [CGRect] = []) -> Detection
 
 @Test func aPieceOfAHintedPhraseGetsNoSecondHint() {
     let s = HintSession(mode: .click)
-    // "Kevin Taron ✓ and 35 others": one phrase for the quick pass…
-    s.add(row([("Kevin", CGRect(x: 546, y: 466, width: 40, height: 15)), ("Taron", CGRect(x: 590, y: 466, width: 40, height: 15)),
+    // "Robin Sample ✓ and 35 others": one phrase for the quick pass…
+    s.add(row([("Robin", CGRect(x: 546, y: 466, width: 40, height: 15)), ("Sample", CGRect(x: 590, y: 466, width: 40, height: 15)),
                ("and", CGRect(x: 652, y: 466, width: 30, height: 15)), ("others", CGRect(x: 686, y: 466, width: 186, height: 15))]),
           screen: 0, pass: .quick)
     let codes = s.codes
     // …the full one cuts it at the badge, and draws looser boxes.
-    s.add(row([("Kevin", CGRect(x: 542, y: 462, width: 44, height: 20)), ("Taron", CGRect(x: 588, y: 462, width: 44, height: 20))],
+    s.add(row([("Robin", CGRect(x: 542, y: 462, width: 44, height: 20)), ("Sample", CGRect(x: 588, y: 462, width: 44, height: 20))],
               icons: [CGRect(x: 634, y: 466, width: 14, height: 14)]), screen: 0, pass: .full)
     #expect(s.codes == codes)
 }

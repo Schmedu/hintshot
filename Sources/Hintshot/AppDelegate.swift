@@ -4,8 +4,10 @@ import HintshotCore
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    static let hotKeyLabel = "Hyper+F"   // Caps Lock (Karabiner: ⌃⌥⇧⌘) + F
-
+    /// `defaults write com.schmedu.hintshot hotkey "opt+shift+space"`, else Hyper+F
+    /// (⌃⌥⇧⌘F; Hyper is what Karabiner and others put on Caps Lock).
+    private let hotKeyText = UserDefaults.standard.string(forKey: "hotkey")
+    private lazy var combo = hotKeyText.flatMap(HotKeyCombo.init) ?? .standard
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
     private let toast = Toast()
@@ -34,12 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        hotKey = HotKey(keyCode: kVK_ANSI_F, modifiers: controlKey | optionKey | shiftKey | cmdKey, id: 1) { [weak self] in
+        hotKey = HotKey(keyCode: combo.keyCode, modifiers: combo.modifiers.carbon, id: 1) { [weak self] in
             self?.toggle(.click)
         }
-        log.notice("hotkey \(Self.hotKeyLabel, privacy: .public) registered: \(self.hotKey != nil, privacy: .public)")
+        log.notice("hotkey \(self.combo.label, privacy: .public) registered: \(self.hotKey != nil, privacy: .public)")
         if hotKey == nil {
-            toast.show("Hintshot: \(Self.hotKeyLabel) is taken by another app. Use the menu bar icon.", seconds: 5)
+            toast.show("Hintshot: \(combo.label) is taken by another app. Use the menu bar icon.", seconds: 5)
+        } else if let hotKeyText, HotKeyCombo(hotKeyText) == nil {
+            toast.show("Hintshot can't read the hotkey “\(hotKeyText)”, so it uses \(combo.label).", seconds: 5)
         }
         ScreenReader.warmUp()
         if !CGPreflightScreenCaptureAccess() {
@@ -52,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let show = NSMenuItem(title: "Show Hints   \(Self.hotKeyLabel)", action: #selector(showClick), keyEquivalent: "")
+        let show = NSMenuItem(title: "Show Hints   \(combo.label)", action: #selector(showClick), keyEquivalent: "")
         menu.addItem(show)
         menu.addItem(NSMenuItem(title: "Copy Text   (V inside the hints)", action: #selector(showCopy), keyEquivalent: ""))
         menu.addItem(.separator())
@@ -229,9 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handle(_ event: NSEvent) {
         guard let session else { return }
         resetIdleClose()
-        // The tap sees the hotkey before Carbon does: Hyper+F closes the hints
-        // (checked before the session, which would read it as ⇧+f, a right-click hint).
-        if event.keyCode == UInt16(kVK_ANSI_F), event.modifierFlags.contains([.control, .option, .shift, .command]) {
+        // The tap sees the hotkey before Carbon does: it closes the hints
+        // (checked before the session, which would read Hyper+F as ⇧+f, a right-click hint).
+        if event.keyCode == UInt16(combo.keyCode), event.modifierFlags.contains(combo.modifiers.flags) {
             close(restoreFocus: true); return
         }
         // Where to show a toast: the screen the copied text was on, else the focused one.
@@ -285,5 +289,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func preview(_ text: String) -> String {
         let flat = text.replacingOccurrences(of: "\n", with: " ⏎ ")
         return flat.count > 70 ? String(flat.prefix(70)) + "…" : flat
+    }
+}
+
+private extension HotKeyCombo.Modifiers {
+    var carbon: Int {
+        (contains(.control) ? controlKey : 0) | (contains(.option) ? optionKey : 0)
+            | (contains(.shift) ? shiftKey : 0) | (contains(.command) ? cmdKey : 0)
+    }
+
+    var flags: NSEvent.ModifierFlags {
+        var f: NSEvent.ModifierFlags = []
+        if contains(.control) { f.insert(.control) }
+        if contains(.option) { f.insert(.option) }
+        if contains(.shift) { f.insert(.shift) }
+        if contains(.command) { f.insert(.command) }
+        return f
     }
 }
