@@ -63,6 +63,7 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | Toast | `Sources/Hintshot/Toast.swift` | Short message at the bottom of the screen |
 | SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
 | DemoRun | `Sources/Hintshot/DemoRun.swift` | `--demo` mode: same capture, detection, codes and overlay on one screen, played from a script; presses the target through Accessibility instead of the real mouse |
+| BackgroundClick | `Sources/Hintshot/BackgroundClick.swift` | `--demo` only: a click sent to one app in the background where Accessibility sees nothing to press; a right-click borrows the pointer for a moment, and only when nobody is using the Mac |
 
 Flow: hotkey → screenshots of all displays (~0.1 s) → one overlay per screen → quick pass on
 the focused screen: its labels are up (~0.3 s after the key) → quick pass on the other screens (~0.1–0.2 s
@@ -185,6 +186,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## Changelog
 
+- 2026-12-31 — `--demo` also clicks in apps without Accessibility (seen in Inkscape: Accessibility offers 3 buttons, Hintshot finds over 100), `righticon:x,y` right-clicks an icon.
 - 2026-12-31 — No more double hints on the same text: the accurate pass no longer labels pieces of a phrase that already has a hint, `@`, `/`, `:` and `&` no longer count as icons, and an icon's label sits left of its text's label instead of under it.
 - 2026-12-31 — `--demo` takes `keys:<seconds>`, the pause between the letters of a code, so viewers can follow.
 - 2026-12-31 — `--demo` can right-click, copy (V) and pick icons; copied text never touches the clipboard.

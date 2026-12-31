@@ -5,13 +5,15 @@ import HintshotCore
 /// `Hintshot --demo <displayID> <step> <step> …` plays a scripted run on one screen, for
 /// recording a demo while someone works on the others: the same capture, detection, codes and
 /// overlay as the app, but nothing takes the keyboard, and the target is pressed through
-/// Accessibility instead of with the real mouse.
+/// Accessibility instead of with the real mouse, or with a click sent to that app alone where
+/// Accessibility sees nothing (`BackgroundClick`).
 ///
 /// Steps: `wait:<seconds>`, `keys:<seconds>` (pause between the letters of a code), `hints` (open them), `pick:<text>` (type the code of the target that
 /// reads like this, an exact match first), `pick:<text>@<n>` (the n-th such target), `right:<text>` (the same
 /// with ⇧: right-click), `dismiss` (close the menu a right-click opened), `copy` (V: copy mode; the next two
 /// picks are the first and the last word), `list` (print the targets), `close`.
-/// `icon:<x>,<y>` picks the icon nearest to that spot, in points from the screen's top-left corner.
+/// `icon:<x>,<y>` picks the icon nearest to that spot, in points from the screen's top-left corner;
+/// `righticon:<x>,<y>` right-clicks it.
 /// Copied text is only shown and printed: the clipboard belongs to whoever is working.
 final class DemoRun: NSObject, NSApplicationDelegate {
     private let display: CGDirectDisplayID
@@ -54,6 +56,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         case "pick": try await pick(arg)
         case "right": try await pick(arg, rightClick: true)
         case "icon": try await pickIcon(arg)
+        case "righticon": try await pickIcon(arg, rightClick: true)
         case "dismiss": dismissMenu()
         case "copy":
             _ = session?.press(KeyPress(char: "v"))
@@ -138,7 +141,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         try await type(session.codes[i], in: session, rightClick: rightClick)
     }
 
-    @MainActor private func pickIcon(_ arg: String) async throws {
+    @MainActor private func pickIcon(_ arg: String, rightClick: Bool = false) async throws {
         guard let session else { throw Capture.Failure(errorDescription: "icon without hints") }
         while session.isReading { try await Task.sleep(for: .milliseconds(20)) }
         let xy = arg.split(separator: ",").compactMap { Double($0) }
@@ -151,7 +154,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
             throw Capture.Failure(errorDescription: "no icons")
         }
         print("icon is \(session.codes[i].uppercased()), \(Int(distance(i))) pt away")
-        try await type(session.codes[i], in: session)
+        try await type(session.codes[i], in: session, rightClick: rightClick)
     }
 
     /// Types a code letter by letter and does what it stands for.
@@ -177,19 +180,33 @@ final class DemoRun: NSObject, NSApplicationDelegate {
 
     // MARK: Pressing without the mouse
 
-    /// What is at `point` in the frontmost window there, and the app it belongs to.
-    private func element(at point: CGPoint) throws -> (AXUIElement, pid_t) {
+    /// The frontmost window at `point`, menus included.
+    private func window(at point: CGPoint) throws -> (pid: pid_t, id: CGWindowID, bounds: CGRect) {
         let me = ProcessInfo.processInfo.processIdentifier
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let hit = windows.first { w in
-            guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? pid_t) != me,
+        let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        for w in windows {
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 || layer == menuLayer,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
                   let dict = w[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: dict) else { return false }
-            return bounds.contains(point)
+                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(point) else { continue }
+            return (pid, id, bounds)
         }
-        guard let pid = hit?[kCGWindowOwnerPID as String] as? pid_t else {
-            throw Capture.Failure(errorDescription: "no window at \(point)")
-        }
+        throw Capture.Failure(errorDescription: "no window at \(point)")
+    }
+
+    /// For apps that offer Accessibility nothing to press.
+    private func clickInBackground(at point: CGPoint, right: Bool = false) throws {
+        let w = try window(at: point)
+        try BackgroundClick.click(pid: w.pid, window: w.id, bounds: w.bounds, at: point, right: right)
+        if right { menuOwner = w.pid }
+        print("clicked in the background")
+    }
+
+    /// What is at `point` in the frontmost window there, and the app it belongs to.
+    private func element(at point: CGPoint) throws -> (AXUIElement, pid_t) {
+        let pid = try window(at: point).pid
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(point.x), Float(point.y), &found) == .success,
               let found else { throw Capture.Failure(errorDescription: "nothing at \(point)") }
@@ -216,7 +233,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
             guard let parent = attribute(e, kAXParentAttribute) else { break }
             e = parent as! AXUIElement
         }
-        throw Capture.Failure(errorDescription: "no menu at \(point)")
+        try clickInBackground(at: point, right: true)
     }
 
     /// Esc, sent to that app alone.
@@ -246,7 +263,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
             guard let parent = attribute(e, kAXParentAttribute) else { break }
             e = parent as! AXUIElement
         }
-        throw Capture.Failure(errorDescription: "nothing pressable at \(point)")
+        try clickInBackground(at: point)
     }
 
     private func attribute(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
