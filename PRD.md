@@ -92,7 +92,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 | 3 | Icon detection: edge blobs 9–56 pt that aren't text, not touching the screen edge | 🔧 finds toolbar/card icons and checkmarks; can't tell clickable from decorative |
 | 4 | Misread ✓ ("V Unlimited…") dropped from the text, ✓ becomes an icon | ✅ |
 | 5 | Vimium hint codes: shortest prefix-free codes, first letters spread out | ✅ |
-| 7 | Labels from a quick pass, focused screen first; later passes only add labels, codes on screen stay | 🟡 whole path measured with real captures and invisible windows, 3–4 displays: 0.28 s (median of 27), slowest 0.45 s; the old one read two screens in 1.2 s at best |
+| 7 | Labels from a quick pass, focused screen first; later passes only add labels, codes on screen stay | ✅ live on three screens: 0.38 s right after a restart, then 0.24 and 0.23 s (27 test runs: median 0.28 s, slowest 0.45 s); the old one needed 1.2 s at best just to read two screens |
 | 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | ✅ |
 
 ### 3.2 Click mode (hotkey)
