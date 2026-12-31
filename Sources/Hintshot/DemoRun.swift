@@ -15,6 +15,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
     private var panel: OverlayPanel?
     private var view: OverlayView?
     private var session: HintSession?
+    private var reader: ScreenReader?
     /// Pause between the two letters of a code: a relaxed typist.
     private let keyPause: Duration = .milliseconds(280)
 
@@ -57,6 +58,8 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         let scale = screen.backingScaleFactor
         let image = try await Capture.displays([(display, scale)])[0]
         let session = HintSession(mode: .click)
+        let reader = ScreenReader()
+        self.reader = reader
         let panel = OverlayPanel(screen: screen)
         let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), session: session,
                                origin: bounds.origin, screenIndex: 0)
@@ -65,18 +68,26 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
         (self.panel, self.view, self.session) = (panel, view, session)
 
+        // Like the app: labels after the quick pass, the full pass adds to them.
         let started = Date()
-        let found = try await Task.detached(priority: .userInitiated) {
-            try Detector.detect(image, scale: scale)
-        }.value
-        session.load(.merged([found.placed(at: bounds.origin, pointsPerPixel: bounds.width / CGFloat(image.width), screen: 0)]))
-        view.needsDisplay = true
-        print(String(format: "read in %.2fs, %d targets", Date().timeIntervalSince(started), session.targets.count))
+        let pointsPerPixel = bounds.width / CGFloat(image.width)
+        reader.read([(image, scale)], first: 0) { _, pass, d in
+            let d = d.placed(at: bounds.origin, pointsPerPixel: pointsPerPixel, screen: 0)
+            DispatchQueue.main.async {
+                guard self.session === session else { return }
+                session.add(d, screen: 0, pass: pass)
+                view.needsDisplay = true
+                print(String(format: "%@ pass in %.2fs, %d targets", pass == .quick ? "quick" : "full",
+                             Date().timeIntervalSince(started), session.targets.count))
+            }
+        }
+        while session.targets.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
     }
 
     private func close() {
+        reader?.cancel()
         panel?.orderOut(nil)
-        (panel, view, session) = (nil, nil, nil)
+        (panel, view, session, reader) = (nil, nil, nil, nil)
     }
 
     private func label(_ i: Int) -> String {
@@ -90,16 +101,24 @@ final class DemoRun: NSObject, NSApplicationDelegate {
 
     @MainActor private func pick(_ arg: String) async throws {
         guard let session else { throw Capture.Failure(errorDescription: "pick without hints") }
+        // The quick pass misreads letters, so the name is looked up in what the full pass read;
+        // the code is the one that has been on screen since the quick pass.
+        while session.isReading { try await Task.sleep(for: .milliseconds(20)) }
+        guard let d = session.detection else { return }
         let bits = arg.split(separator: "@").map(String.init)
-        let exact = session.targets.indices.filter { label($0).caseInsensitiveCompare(bits[0]) == .orderedSame }
-        let matches = exact.isEmpty
-            ? session.targets.indices.filter { label($0).localizedCaseInsensitiveContains(bits[0]) } : exact
+        let named = d.segments.map { (text: $0.words.map { d.words[$0].text }.joined(separator: " "), rect: $0.rect) }
+        let exact = named.filter { $0.text.caseInsensitiveCompare(bits[0]) == .orderedSame }
+        let matches = exact.isEmpty ? named.filter { $0.text.localizedCaseInsensitiveContains(bits[0]) } : exact
         let n = bits.count > 1 ? (Int(bits[1]) ?? 1) - 1 : 0
         guard matches.indices.contains(n) else {
             throw Capture.Failure(errorDescription: "no target reads “\(bits[0])”")
         }
-        let code = session.codes[matches[n]]
-        print("“\(label(matches[n]))” is \(code.uppercased())")
+        let spot = matches[n].rect.insetBy(dx: -3, dy: -3)
+        guard let i = session.targets.indices.first(where: {
+            session.targets[$0].isText && spot.contains(CGPoint(x: session.targets[$0].rect.midX, y: session.targets[$0].rect.midY))
+        }) else { throw Capture.Failure(errorDescription: "“\(matches[n].text)” has no hint") }
+        let code = session.codes[i]
+        print("“\(matches[n].text)” is \(code.uppercased())")
         for (i, c) in code.enumerated() {
             if i > 0 { try await Task.sleep(for: keyPause) }
             switch session.press(KeyPress(char: c)) {

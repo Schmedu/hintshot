@@ -184,6 +184,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## Changelog
 
+- 2026-12-31 — `--demo` reads in the app's two passes, so recordings show the real speed.
 - 2026-12-31 — Hints appear about seven times faster: labels come from a quick pass on the active screen first (0.16 s instead of 1.2 s for two screens), the other screens and the accurate pass add theirs without changing a code. Closing the hints stops the reading. `build.sh --install` only quits the installed app.
 - 2026-12-31 — `--demo` mode: plays a scripted run on one screen, for recording a demo while someone works on the others.
 - 2026-12-17 — Hints on all screens at once (no more moving the mouse to the right screen); the active window's screen gets the shortest codes; copy mode narrows to the first word's screen.
