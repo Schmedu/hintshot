@@ -130,7 +130,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 | 2 | Asks for Screen Recording on first launch; Accessibility the first time it has to click | 🟡 |
 | 3 | Keys come through an event tap while the hints are up; the overlay never takes focus and lets mouse clicks through (a click closes the hints). Without Accessibility it falls back to a key window | ✅ tap path |
 | 4 | Hints close themselves after 60 s without a key press (the tap holds the keyboard) | 🟡 |
-| 6 | Another hotkey: `defaults write com.schmedu.hintshot hotkey "opt+shift+space"`, then reopen; one it can't read falls back to Hyper+F with a message | 🟡 reading it is tested |
+| 6 | Another hotkey: `defaults write com.schmedu.hintshot hotkey "opt+shift+space"`, then reopen; one it can't read falls back to Hyper+F with a message | ✅ ⌃⌥⌘9 opened and closed the hints on two screens; the message 🟡 |
 | 5 | `--demo`: scripted run on one screen for recordings, leaves keyboard, mouse and focus alone | ✅ recorded on a virtual screen: Chrome and System Settings, 3 hops |
 
 ---
@@ -183,7 +183,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
 - Permission prompts: Screen Recording on first launch, Accessibility on first click; the menu shows both as allowed afterwards.
 - Open at Login toggles.
-- Another hotkey opens and closes the hints.
+- A hotkey Hintshot can't read: the message shows and Hyper+F works.
 - An install by someone else from the README (a build from a fresh clone without a certificate works).
 
 ---
