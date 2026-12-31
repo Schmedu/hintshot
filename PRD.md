@@ -5,10 +5,11 @@ button and icon on the screen gets a short letter code, type it to click there o
 copy text.
 
 - **Repo:** `~/WebStormProjects/hintshot` (SwiftPM, AppKit, Vision, ScreenCaptureKit)
-- **Last updated:** 2026-12-17  ·  history in [§ Changelog](#changelog)
+- **Last updated:** 2026-12-31  ·  history in [§ Changelog](#changelog)
 - **Build:** `Scripts/build.sh` → `build/Hintshot.app`, signed with the Developer ID (stable signature, so Screen Recording / Accessibility grants survive rebuilds)
 - **Test:** `swift test` (hint codes, copy logic, real OCR on a rendered two-column image, session key flows)
 - **Try without the screen:** `$(swift build -c release --show-bin-path)/Hintshot --render <in.png> <out.png> [click|copy] [keys]` writes the overlay over a screenshot file and prints what the keys would do
+- **Record a demo:** `Hintshot --demo <displayID> <steps…>` plays a scripted run on one screen without touching the keyboard or the mouse, e.g. `--demo 24 hints wait:0.9 pick:Issues wait:1` (`list` prints the targets); record that screen with `screencapture -v -D<n>`
 - **Run / deploy:** `Scripts/build.sh --install` → copies to `/Applications/Hintshot.app` and relaunches it
 - **Bundle id:** `com.schmedu.hintshot` · menu bar only (`LSUIElement`)
 
@@ -60,6 +61,7 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | KeyTap | `Sources/Hintshot/KeyTap.swift` | Event tap that takes the keys while the hints are up, so focus never leaves the app underneath |
 | Toast | `Sources/Hintshot/Toast.swift` | Short message at the bottom of the screen |
 | SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
+| DemoRun | `Sources/Hintshot/DemoRun.swift` | `--demo` mode: same capture, detection, codes and overlay on one screen, played from a script; presses the target through Accessibility instead of the real mouse |
 
 Flow: hotkey → screenshots of all displays → one overlay per screen shows "Reading the
 screen…" → detection of every screen in parallel (~0.7 s for one Retina screen, ~1.2 s for
@@ -113,6 +115,7 @@ action on the real screen.
 | 2 | Asks for Screen Recording on first launch; Accessibility the first time it has to click | 🟡 |
 | 3 | Keys come through an event tap while the hints are up; the overlay never takes focus and lets mouse clicks through (a click closes the hints). Without Accessibility it falls back to a key window | ✅ tap path |
 | 4 | Hints close themselves after 60 s without a key press (the tap holds the keyboard) | 🟡 |
+| 5 | `--demo`: scripted run on one screen for recordings, leaves keyboard, mouse and focus alone | ✅ recorded on a virtual screen: Chrome and System Settings, 3 hops |
 
 ---
 
@@ -167,6 +170,7 @@ action on the real screen.
 
 ## Changelog
 
+- 2026-12-31 — `--demo` mode: plays a scripted run on one screen, for recording a demo while someone works on the others.
 - 2026-12-17 — Hints on all screens at once (no more moving the mouse to the right screen); the active window's screen gets the shortest codes; copy mode narrows to the first word's screen.
 - 2026-12-17 — Hotkey moved to Hyper+F (was ⌥⇧Space).
 - 2026-12-17 — Clicks no longer get lost: keys are read through an event tap so focus never leaves the app (System Settings ‹ needed a second click), ⇧/⌥/⌘ are let go before the click, press and release 40 ms apart.

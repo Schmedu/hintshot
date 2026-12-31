@@ -12,7 +12,10 @@ if args.count >= 4, args[1] == "--render" {
 }
 
 let app = NSApplication.shared
-let delegate = AppDelegate()
+// `Hintshot --demo <displayID> <steps…>` plays a scripted run on one screen (see DemoRun).
+let demo = args.count >= 4 && args[1] == "--demo"
+    ? DemoRun(display: CGDirectDisplayID(args[2]) ?? 0, steps: Array(args.dropFirst(3))) : nil
+let delegate: NSApplicationDelegate = demo ?? AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
