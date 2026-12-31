@@ -51,21 +51,68 @@ public final class HintSession {
     /// The screen whose targets get the shortest codes: where the active window is.
     public let focusScreen: Int
 
-    public init(mode: Mode, focusScreen: Int = 0) {
+    // What has been read so far, per screen. Hints come from the quick pass until the full one is in.
+    private let screenCount: Int
+    private var quick: [Int: Detection] = [:]
+    private var full: [Int: Detection] = [:]
+    private var whole: Detection?
+    /// Beginnings of codes kept free for targets that turn up later.
+    private var free: [String] = []
+
+    /// - Parameter screens: how many screens `add` will bring in.
+    public init(mode: Mode, focusScreen: Int = 0, screens: Int = 1) {
         self.mode = mode
         self.focusScreen = focusScreen
+        screenCount = screens
     }
 
+    /// Everything at once, fully read.
     public func load(_ d: Detection) {
-        detection = d
+        whole = d
         rebuild()
+    }
+
+    /// One pass over one screen. Hints that are already up keep their codes: whoever is about to
+    /// type one must not find it changed. What's new gets codes of its own.
+    public func add(_ d: Detection, screen: Int, pass: Detector.Pass) {
+        if pass == .full { full[screen] = d } else { quick[screen] = d }
+        if mode == .copy {
+            // Copying needs the full text; and with the first word picked, only its screen counts.
+            guard pass == .full, copyStart == nil else { return }
+        }
+        guard let old = detection, !free.isEmpty else { rebuild(); return }
+        let all = Detection.merged([old, d])
+        detection = all
+        let fresh = list(all, words: old.words.count, segments: old.segments.count, icons: old.icons.count)
+            .filter { new in !targets.contains { Self.hits($0, new) } }
+        targets += fresh
+        codes += nextCodes(fresh.count, later: later)
+    }
+
+    /// Still waiting for a pass over some screen.
+    public var isReading: Bool { whole == nil && full.count < screenCount }
+
+    /// How many more times `add` can bring new targets.
+    private var later: Int {
+        guard whole == nil, copyStart == nil else { return 0 }
+        return (0..<screenCount).reduce(0) { n, s in
+            n + (full[s] != nil ? 0 : mode == .copy || quick[s] != nil ? 1 : 2)
+        }
+    }
+
+    /// Clicking `old` would click `new` too, so `new` needs no hint of its own.
+    private static func hits(_ old: Target, _ new: Target) -> Bool {
+        old.screen == new.screen
+            && new.rect.insetBy(dx: -3, dy: -3).contains(CGPoint(x: old.rect.midX, y: old.rect.midY))
     }
 
     /// Indices of targets whose code still matches what has been typed.
     public var visible: [Int] { codes.indices.filter { codes[$0].hasPrefix(typed) } }
 
     public var help: String {
-        guard detection != nil else { return "Reading the screen…" }
+        if detection == nil || (targets.isEmpty && isReading) {
+            return mode == .click ? "Reading the screen…" : "Reading the text…  ·  V back to clicking  ·  Esc"
+        }
         if targets.isEmpty { return mode == .click ? "Nothing found to click  ·  V copy text  ·  Esc" : "No text found  ·  Esc" }
         switch mode {
         case .click:
@@ -79,6 +126,11 @@ public final class HintSession {
 
     public func press(_ k: KeyPress) -> Outcome {
         if k.special == .escape { return .cancel }
+        if k.special == nil, k.char == "v" {
+            mode = mode == .click ? .copy : .click
+            copyStart = nil; rebuild()
+            return .redraw
+        }
         guard let d = detection else { return .ignored }
 
         switch k.special {
@@ -98,11 +150,6 @@ public final class HintSession {
         }
 
         guard let c = k.char else { return .ignored }
-        if c == "v" {
-            mode = mode == .click ? .copy : .click
-            copyStart = nil; rebuild()
-            return .redraw
-        }
         guard Hints.alphabet.contains(c) else { return .ignored }
         let next = typed + String(c)
         let matches = codes.indices.filter { codes[$0].hasPrefix(next) }
@@ -124,35 +171,57 @@ public final class HintSession {
         case .copy:
             guard case .word(let w) = t.kind else { return .ignored }
             // The first word picks the screen: only its words keep (now shorter) hints.
-            guard let s = copyStart else { copyStart = w; rebuild(); return .redraw }
+            guard let s = copyStart else { copyStart = w; relabel(); return .redraw }
             guard k.shift else { return .act(.copy(CopyText.text(from: s, to: w, in: d))) }
             let (a, b) = d.order(s) <= d.order(w) ? (d.words[s].rect, d.words[w].rect) : (d.words[w].rect, d.words[s].rect)
             return .act(.selectInApp(from: CGPoint(x: a.minX + 1, y: a.midY), to: CGPoint(x: b.maxX - 1, y: b.midY)))
         }
     }
 
+    /// Starts over from the best reading of every screen.
     private func rebuild() {
-        typed = ""
-        guard let d = detection else { targets = []; codes = []; return }
-        let words = d.words.indices.map { Target(kind: .word($0), rect: d.words[$0].rect, screen: d.words[$0].screen) }
-        var list: [Target]
-        switch mode {
-        case .copy:
-            let screen = copyStart.map { d.words[$0].screen }
-            list = words.filter { screen == nil || $0.screen == screen }
-        case .click:
-            list = byWord
-                ? words
-                : d.segments.indices.map { Target(kind: .segment($0), rect: d.segments[$0].rect, screen: d.segments[$0].screen) }
-            list += d.icons.indices.map { Target(kind: .icon($0), rect: d.icons[$0].rect, screen: d.icons[$0].screen) }
+        let order = [focusScreen] + (0..<screenCount).filter { $0 != focusScreen }
+        let parts = order.compactMap { full[$0] ?? (mode == .click ? quick[$0] : nil) }
+        detection = whole ?? (parts.isEmpty ? nil : .merged(parts))
+        relabel()
+    }
+
+    /// New hints on what `detection` holds; its indices stay valid.
+    private func relabel() {
+        typed = ""; targets = []; codes = []; free = [""]
+        guard let d = detection else { return }
+        let all = list(d)
+        // The first word picked decides the screen, else the focused one goes first.
+        let first = copyStart.map { d.words[$0].screen } ?? focusScreen
+        let here = all.filter { $0.screen == first }
+        let elsewhere = copyStart == nil ? all.filter { $0.screen != first } : []
+        targets = here + elsewhere
+        codes = nextCodes(here.count, later: later + (elsewhere.isEmpty ? 0 : 1))
+        codes += nextCodes(elsewhere.count, later: later)
+    }
+
+    /// What can be picked in this mode, in reading order, from the given indices on.
+    private func list(_ d: Detection, words: Int = 0, segments: Int = 0, icons: Int = 0) -> [Target] {
+        var out: [Target] = []
+        if mode == .copy || byWord {
+            out += (words..<d.words.count).map { Target(kind: .word($0), rect: d.words[$0].rect, screen: d.words[$0].screen) }
+        } else {
+            out += (segments..<d.segments.count).map { Target(kind: .segment($0), rect: d.segments[$0].rect, screen: d.segments[$0].screen) }
         }
-        let ordered = Detector.readingOrder(list.map(\.rect)).map { list[$0] }
-        targets = ordered.filter { $0.screen == focusScreen } + ordered.filter { $0.screen != focusScreen }
-        var c = Hints.codes(count: targets.count)
-        if Set(targets.map(\.screen)).count > 1 {
-            // Shortest codes first, so the focused screen (listed first) gets them.
-            c = c.enumerated().sorted { ($0.element.count, $0.offset) < ($1.element.count, $1.offset) }.map(\.element)
+        if mode == .click {
+            out += (icons..<d.icons.count).map { Target(kind: .icon($0), rect: d.icons[$0].rect, screen: d.icons[$0].screen) }
         }
-        codes = c
+        return Detector.readingOrder(out.map(\.rect)).map { out[$0] }
+    }
+
+    /// Codes for the next batch of targets. Each batch gets its own beginning, and leaves some
+    /// of its first letters unused for the `later` batches, so no code ever has to change.
+    private func nextCodes(_ count: Int, later: Int) -> [String] {
+        guard count > 0, !free.isEmpty else { return [] }
+        let start = free.removeFirst()
+        // Two at most from the first batch: every letter kept free there makes its codes longer.
+        let keep = min(start.isEmpty ? 2 : 3, max(0, later - free.count))
+        free += Hints.alphabet.suffix(keep).map { start + String($0) }
+        return Hints.codes(count: count, first: Hints.alphabet.dropLast(keep)).map { start + $0 }
     }
 }

@@ -124,3 +124,98 @@ private func twoScreens() throws -> Detection {
     _ = s.press(KeyPress(special: .backspace))   // un-pick: both screens again
     #expect(Set(s.targets.map(\.screen)) == [0, 1])
 }
+
+// MARK: Hints that arrive in batches
+
+/// A made-up reading: one phrase of one word per rect.
+private func reading(_ rects: [CGRect], screen: Int) -> Detection {
+    var d = Detection()
+    for (i, r) in rects.enumerated() {
+        d.lines.append(Line(text: "w\(i)", rect: r, words: [i], screen: screen))
+        d.words.append(Word(text: "w\(i)", rect: r, line: i, range: NSRange(location: 0, length: 2), screen: screen))
+        d.segments.append(Segment(rect: r, words: [i], screen: screen))
+    }
+    return d
+}
+
+private func grid(_ n: Int, screen: Int, y: CGFloat = 0) -> [CGRect] {
+    (0..<n).map { CGRect(x: CGFloat(screen) * 5000 + CGFloat($0 % 20) * 100, y: y + CGFloat($0 / 20) * 40, width: 60, height: 20) }
+}
+
+@Test(arguments: [1, 2, 3, 4], [0, 1, 30, 300])
+func laterBatchesNeverChangeACode(screens: Int, perScreen: Int) {
+    for mode in [HintSession.Mode.click, .copy] {
+        let s = HintSession(mode: mode, focusScreen: 0, screens: screens)
+        for pass in [Detector.Pass.quick, .full] {
+            for i in 0..<screens {
+                let before = s.codes
+                // The full pass sees the same targets and a few the quick one missed.
+                let rects = grid(perScreen, screen: i) + (pass == .full ? grid(7, screen: i, y: 2000) : [])
+                s.add(reading(rects, screen: i), screen: i, pass: pass)
+                #expect(Array(s.codes.prefix(before.count)) == before)
+                #expect(s.codes.count == s.targets.count)
+            }
+        }
+        #expect(!s.isReading)
+        #expect(s.targets.count == screens * (perScreen + 7))   // nothing missing, nothing twice
+        let sorted = s.codes.sorted()                           // prefix-free: a prefix would sort right before
+        for (a, b) in zip(sorted, sorted.dropFirst()) { #expect(!b.hasPrefix(a)) }
+    }
+}
+
+@Test func typingGoesOnWhileMoreHintsArrive() {
+    let s = HintSession(mode: .click, focusScreen: 0, screens: 2)
+    s.add(reading(grid(100, screen: 0), screen: 0), screen: 0, pass: .quick)
+    let i = s.codes.firstIndex { $0.count == 2 }!, code = Array(s.codes[i]), target = s.targets[i].rect
+    #expect(s.press(KeyPress(char: code[0])) == .redraw)
+    s.add(reading(grid(100, screen: 1), screen: 1), screen: 1, pass: .quick)
+    #expect(s.typed == String(code[0]))
+    #expect(s.press(KeyPress(char: code[1])) == .act(.click(CGPoint(x: target.midX, y: target.midY), .left)))
+}
+
+@Test func copyWaitsForTheFullText() {
+    let s = HintSession(mode: .click, focusScreen: 0, screens: 2)
+    #expect(s.press(KeyPress(char: "v")) == .redraw)   // V works before anything is read
+    s.add(reading(grid(5, screen: 0), screen: 0), screen: 0, pass: .quick)
+    #expect(s.targets.isEmpty)
+    s.add(reading(grid(5, screen: 0), screen: 0), screen: 0, pass: .full)
+    #expect(s.targets.count == 5)
+    for c in s.codes[0] { _ = s.press(KeyPress(char: c)) }
+    #expect(s.copyStart != nil)
+    s.add(reading(grid(5, screen: 1), screen: 1), screen: 1, pass: .full)
+    #expect(s.targets.allSatisfy { $0.screen == 0 })    // a word is picked: its screen only
+    _ = s.press(KeyPress(special: .backspace))
+    #expect(s.targets.count == 10)
+}
+
+@Test func quickPassFindsThePhrases() throws {
+    let d = try Detector.detect(twoColumns(), scale: 2, pass: .quick)
+    #expect(d.segments.count == 6)
+}
+
+private final class Log: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func add(_ s: String) { lock.lock(); list.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return list }
+}
+
+@Test func readerStartsWithTheFocusedScreenAndStopsWhenCancelled() async throws {
+    let image = twoColumns(), log = Log(), reader = ScreenReader()
+    await withCheckedContinuation { done in
+        reader.read([(image, 2), (image, 2)], first: 1) { i, pass, _ in
+            log.add("\(pass)\(i)")
+            if log.all.count == 4 { done.resume() }
+        }
+    }
+    #expect(log.all == ["quick1", "quick0", "full1", "full0"])
+
+    let stopped = Log(), second = ScreenReader()
+    await withCheckedContinuation { done in
+        second.read([(image, 2), (image, 2)], first: 0) { i, pass, _ in
+            stopped.add("\(pass)\(i)"); second.cancel(); done.resume()
+        }
+    }
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(stopped.all == ["quick0"])
+}

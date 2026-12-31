@@ -6,11 +6,12 @@ public enum Hints {
 
     /// Vimium's hint codes: as short as possible, no code a prefix of another,
     /// and codes with the same first letter spread over the screen.
-    public static func codes(count: Int, alphabet: [Character] = alphabet) -> [String] {
+    /// - Parameter first: the letters a code may start with.
+    public static func codes(count: Int, first: [Character] = alphabet) -> [String] {
         guard count > 0 else { return [] }
-        var hints = [""]
+        var hints = first.map(String.init)
         var offset = 0
-        while hints.count - offset < count || hints.count == 1 {
+        while hints.count - offset < count {
             let hint = hints[offset]
             offset += 1
             for ch in alphabet { hints.append(String(ch) + hint) }

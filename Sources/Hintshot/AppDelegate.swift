@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var previousApp: NSRunningApplication?
     private var capturing = false
     private var keyTap: KeyTap?
+    private var reader: ScreenReader?
     private var idleClose: DispatchWorkItem?
     private var closedAt = Date.distantPast
 
@@ -110,12 +111,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !screens.isEmpty else { return }
         previousApp = NSWorkspace.shared.frontmostApplication
         let focus = focusedScreen(screens)
+        let pressed = Date()
         capturing = true
         Task { @MainActor in
             defer { self.capturing = false }
             do {
                 let images = try await Capture.displays(screens.map { ($0.displayID!, $0.backingScaleFactor) })
-                self.open(images, on: screens, focus: focus, mode: mode)
+                self.open(images, on: screens, focus: focus, mode: mode, pressed: pressed)
             } catch {
                 self.toast.show("Couldn't capture the screen: \(error.localizedDescription)", on: screens[focus], seconds: 4)
             }
@@ -137,8 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return screens.firstIndex { NSMouseInRect(mouse, $0.frame, false) } ?? 0
     }
 
-    private func open(_ images: [CGImage], on screens: [NSScreen], focus: Int, mode: HintSession.Mode) {
-        let session = HintSession(mode: mode, focusScreen: focus)
+    private func open(_ images: [CGImage], on screens: [NSScreen], focus: Int, mode: HintSession.Mode, pressed: Date) {
+        let session = HintSession(mode: mode, focusScreen: focus, screens: screens.count)
         let bounds = screens.map { CGDisplayBounds($0.displayID!) }   // global points, origin top-left
         var panels: [OverlayPanel] = [], views: [OverlayView] = []
         for (i, screen) in screens.enumerated() {
@@ -181,31 +183,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         resetIdleClose()
         self.panels = panels; self.views = views; self.session = session; self.screens = screens
 
-        // Read every screen at once, then label them together.
-        let started = Date()
-        var parts = [Detection?](repeating: nil, count: images.count)
-        let lock = NSLock()
-        let group = DispatchGroup()
-        for (i, image) in images.enumerated() {
-            let scale = screens[i].backingScaleFactor
-            let ptPerPx = bounds[i].width / CGFloat(image.width)
-            let origin = bounds[i].origin
-            DispatchQueue.global(qos: .userInitiated).async(group: group) {
-                let d = (try? Detector.detect(image, scale: scale))?.placed(at: origin, pointsPerPixel: ptPerPx, screen: i)
-                lock.lock(); parts[i] = d; lock.unlock()
+        // Labels go up as soon as the quick pass has the focused screen; everything after adds to them.
+        let pointsPerPixel = images.indices.map { bounds[$0].width / CGFloat(images[$0].width) }
+        let reader = ScreenReader()
+        self.reader = reader
+        reader.read(images.indices.map { (images[$0], screens[$0].backingScaleFactor) }, first: focus) { i, pass, d in
+            let d = d.placed(at: bounds[i].origin, pointsPerPixel: pointsPerPixel[i], screen: i)
+            DispatchQueue.main.async {
+                guard self.session === session else { return }
+                session.add(d, screen: i, pass: pass)
+                for v in views { v.needsDisplay = true }
+                log.notice("screen \(i, privacy: .public)\(i == focus ? " (focus)" : "", privacy: .public) \(pass == .quick ? "quick" : "full", privacy: .public) \(Date().timeIntervalSince(pressed), format: .fixed(precision: 2), privacy: .public)s after the key, \(session.targets.count, privacy: .public) targets")
             }
-        }
-        group.notify(queue: .main) {
-            guard self.session === session else { return }
-            session.load(.merged(parts.compactMap { $0 }))
-            log.notice("read \(images.count, privacy: .public) screen(s) in \(Date().timeIntervalSince(started), format: .fixed(precision: 2), privacy: .public)s, \(session.targets.count, privacy: .public) targets")
-            for v in views { v.needsDisplay = true }
         }
     }
 
     private func close(restoreFocus: Bool) {
         guard isOpen else { return }
         keyTap?.stop(); keyTap = nil
+        reader?.cancel(); reader = nil
         idleClose?.cancel(); idleClose = nil
         for p in panels { p.orderOut(nil) }
         panels = []; views = []; session = nil

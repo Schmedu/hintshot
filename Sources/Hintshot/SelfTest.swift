@@ -20,19 +20,26 @@ enum SelfTest {
         var origins: [CGPoint] = [], x: CGFloat = 0
         for image in images { origins.append(CGPoint(x: x, y: 0)); x += CGFloat(image.width) / 2 }
 
-        let start = Date()
-        var parts = [Detection?](repeating: nil, count: images.count)
-        let lock = NSLock()
-        DispatchQueue.concurrentPerform(iterations: images.count) { i in
-            let d = (try? Detector.detect(images[i], scale: 2))?.placed(at: origins[i], pointsPerPixel: 0.5, screen: i)
-            lock.lock(); parts[i] = d; lock.unlock()
+        // Same path as the app. HINTSHOT_PASS=quick stops after the quick pass: the first labels you'd see.
+        let quickOnly = ProcessInfo.processInfo.environment["HINTSHOT_PASS"] == "quick"
+        let session = HintSession(mode: mode, focusScreen: 0, screens: images.count)
+        let start = Date(), passes = images.count * (quickOnly ? 1 : 2)
+        let reader = ScreenReader(), ready = DispatchSemaphore(value: 0)
+        let places = origins, box = Passes()
+        reader.read(images.map { ($0, 2) }, first: 0) { i, pass, d in
+            box.add((i, pass, d.placed(at: places[i], pointsPerPixel: 0.5, screen: i), Date().timeIntervalSince(start)))
+            ready.signal()
         }
-        let d = Detection.merged(parts.compactMap { $0 })
-        print(String(format: "read %d screen(s) in %.2fs: %d lines, %d words, %d phrases, %d icons",
-                     images.count, Date().timeIntervalSince(start), d.lines.count, d.words.count, d.segments.count, d.icons.count))
-
-        let session = HintSession(mode: mode, focusScreen: 0)
-        session.load(d)
+        for n in 0..<passes {
+            ready.wait()
+            let (i, pass, d, seconds) = box[n]
+            let before = session.codes
+            session.add(d, screen: i, pass: pass)
+            print(String(format: "%.2fs  screen %d %@: %d words, %d phrases, %d icons → %d targets%@", seconds, i,
+                         pass == .quick ? "quick" : "full ", d.words.count, d.segments.count, d.icons.count, session.targets.count,
+                         Array(session.codes.prefix(before.count)) == before ? "" : "  CODES CHANGED"))
+        }
+        reader.cancel()
         func lengths() -> String {
             images.indices.map { s in
                 let l = session.codes.indices.filter { session.targets[$0].screen == s }.map { session.codes[$0].count }
@@ -66,5 +73,14 @@ enum SelfTest {
         do { try data.write(to: URL(fileURLWithPath: output)) } catch { print(error); return 1 }
         print("wrote \(output)")
         return 0
+    }
+
+    /// Passes as they come in from the reader's queue.
+    private final class Passes: @unchecked Sendable {
+        typealias Pass = (Int, Detector.Pass, Detection, Double)
+        private let lock = NSLock()
+        private var list: [Pass] = []
+        func add(_ p: Pass) { lock.lock(); list.append(p); lock.unlock() }
+        subscript(_ n: Int) -> Pass { lock.lock(); defer { lock.unlock() }; return list[n] }
     }
 }

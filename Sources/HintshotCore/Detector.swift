@@ -76,29 +76,43 @@ public struct Detection: Sendable {
 }
 
 public enum Detector {
+    /// `quick` finds where the text is in about 70 ms but misreads letters: enough to click.
+    /// `full` reads it properly, five times slower at best: needed to copy.
+    public enum Pass: Sendable { case quick, full }
+
     /// - Parameters:
     ///   - image: the screenshot.
     ///   - scale: pixels per point (2 on Retina); icon sizes are judged in points.
-    public static func detect(_ image: CGImage, scale: CGFloat = 2) throws -> Detection {
+    public static func detect(_ image: CGImage, scale: CGFloat = 2, pass: Pass = .full) throws -> Detection {
+        try detect(image, scale: scale, request: textRequest(pass)) { EdgeMap(image) }
+    }
+
+    /// `edges` is only asked for once the text is read, so it can be worked out meanwhile.
+    static func detect(_ image: CGImage, scale: CGFloat, request: VNRecognizeTextRequest,
+                       edges: () -> EdgeMap?) throws -> Detection {
         var d = Detection()
         d.size = CGSize(width: image.width, height: image.height)
-        try recognizeText(image, into: &d)
-        buildSegments(&d)
-        d.icons = findIcons(image, words: d.words, scale: scale).map { Icon(rect: $0) }
+        try recognizeText(image, request, into: &d)
+        buildSegments(&d, tightBoxes: request.recognitionLevel == .fast)
+        if let edges = edges() { d.icons = findIcons(edges, words: d.words, scale: scale).map { Icon(rect: $0) } }
         return d
+    }
+
+    static func textRequest(_ pass: Pass) -> VNRecognizeTextRequest {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = pass == .quick ? .fast : .accurate
+        req.usesLanguageCorrection = false
+        req.automaticallyDetectsLanguage = pass == .full
+        return req
     }
 
     // MARK: Text
 
-    private static func recognizeText(_ image: CGImage, into d: inout Detection) throws {
+    private static func recognizeText(_ image: CGImage, _ req: VNRecognizeTextRequest, into d: inout Detection) throws {
         let W = CGFloat(image.width), H = CGFloat(image.height)
         func pixels(_ r: CGRect) -> CGRect {   // Vision: normalised, origin bottom-left
             CGRect(x: r.minX * W, y: (1 - r.maxY) * H, width: r.width * W, height: r.height * H)
         }
-        let req = VNRecognizeTextRequest()
-        req.recognitionLevel = .accurate
-        req.usesLanguageCorrection = false
-        req.automaticallyDetectsLanguage = true
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([req])
 
         var raw: [(text: String, rect: CGRect, words: [(String, CGRect, NSRange)])] = []
@@ -155,7 +169,16 @@ public enum Detector {
         return rows.flatMap { $0.sorted { rects[$0].minX < rects[$1].minX } }
     }
 
-    private static func buildSegments(_ d: inout Detection) {
+    /// - Parameter tightBoxes: the quick pass draws its boxes close around the letters, so an
+    ///   ordinary space measures up to 0.9 of the line's height (non-Retina); the full pass's
+    ///   boxes nearly touch.
+    private static func buildSegments(_ d: inout Detection, tightBoxes: Bool) {
+        /// Punctuation between two words belongs to neither box and widens the gap.
+        func marks(_ a: Int, _ b: Int, _ text: String) -> Int {
+            let from = NSMaxRange(d.words[a].range), to = d.words[b].range.location
+            guard from < to else { return 0 }
+            return (text as NSString).substring(with: NSRange(location: from, length: to - from)).filter { !$0.isWhitespace }.count
+        }
         for line in d.lines {
             let ids = line.words.sorted { d.words[$0].rect.minX < d.words[$1].rect.minX }
             var run: [Int] = []
@@ -168,7 +191,9 @@ public enum Detector {
             for id in ids {
                 if let last = run.last {
                     let gap = d.words[id].rect.minX - d.words[last].rect.maxX
-                    if gap > 0.8 * d.words[last].rect.height { flush() }
+                    let space = tightBoxes ? (1.1 + 0.6 * CGFloat(marks(last, id, line.text))) * line.rect.height
+                                           : 0.8 * d.words[last].rect.height
+                    if gap > space { flush() }
                 }
                 run.append(id)
             }
@@ -178,8 +203,18 @@ public enum Detector {
 
     // MARK: Icons
 
-    /// Small blobs of sharp edges that aren't text: toolbar icons, chevrons, checkboxes.
-    static func findIcons(_ image: CGImage, words: [Word], scale: CGFloat) -> [CGRect] {
+    /// Where a screenshot has sharp edges. The same for both passes, so it's worked out once.
+    struct EdgeMap: Sendable {
+        let width: Int, height: Int
+        let edge: [UInt8]   // row 0 = top of the image
+
+        init?(_ image: CGImage) {
+            guard let edge = Detector.edges(image) else { return nil }
+            (width, height, self.edge) = (image.width, image.height, edge)
+        }
+    }
+
+    private static func edges(_ image: CGImage) -> [UInt8]? {
         let W = image.width, H = image.height
         var px = [UInt8](repeating: 0, count: W * H * 4)
         let drawn = px.withUnsafeMutableBytes { buf -> Bool in
@@ -189,9 +224,9 @@ public enum Detector {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: W, height: H))
             return true
         }
-        guard drawn else { return [] }
+        guard drawn else { return nil }
 
-        // Luminance, then an edge mask (row 0 = top of the image).
+        // Luminance, then an edge mask.
         var lum = [Int16](repeating: 0, count: W * H)
         for i in 0..<(W * H) {
             lum[i] = Int16((Int(px[i * 4]) * 3 + Int(px[i * 4 + 1]) * 6 + Int(px[i * 4 + 2])) / 10)
@@ -204,6 +239,13 @@ public enum Detector {
                 if abs(l - lum[row + x + 1]) > 35 || abs(l - lum[row + W + x]) > 35 { edge[row + x] = 1 }
             }
         }
+        return edge
+    }
+
+    /// Small blobs of sharp edges that aren't text: toolbar icons, chevrons, checkboxes.
+    static func findIcons(_ map: EdgeMap, words: [Word], scale: CGFloat) -> [CGRect] {
+        let W = map.width, H = map.height
+        var edge = map.edge
         // Text is handled by OCR: blank it out.
         for w in words {
             let x0 = max(0, Int(w.rect.minX) - 3), x1 = min(W - 1, Int(w.rect.maxX) + 3)

@@ -74,7 +74,9 @@ echo "  signed with: $IDENTITY"
 
 if [[ $INSTALL -eq 1 ]]; then
     echo "▸ Installing to /Applications"
-    pkill -x Hintshot 2>/dev/null || true
+    # Only the installed app: a --demo or --render run from .build has the same name.
+    PID="$(ps -axo pid=,comm= | awk '$2 == "/Applications/Hintshot.app/Contents/MacOS/Hintshot" { print $1 }')"
+    [[ -n "$PID" ]] && kill $PID
     sleep 1
     rm -rf "/Applications/Hintshot.app"
     cp -R "$APP" "/Applications/Hintshot.app"

@@ -8,7 +8,7 @@ copy text.
 - **Last updated:** 2026-12-31  ·  history in [§ Changelog](#changelog)
 - **Build:** `Scripts/build.sh` → `build/Hintshot.app`, signed with the Developer ID (stable signature, so Screen Recording / Accessibility grants survive rebuilds)
 - **Test:** `swift test` (hint codes, copy logic, real OCR on a rendered two-column image, session key flows)
-- **Try without the screen:** `$(swift build -c release --show-bin-path)/Hintshot --render <in.png> <out.png> [click|copy] [keys]` writes the overlay over a screenshot file and prints what the keys would do
+- **Try without the screen:** `$(swift build -c release --show-bin-path)/Hintshot --render <in.png> <out.png> [click|copy] [keys]` writes the overlay over a screenshot file and prints when each pass was done and what the keys would do (several screenshots comma-separated = several screens; `HINTSHOT_PASS=quick` stops at the first labels, `HINTSHOT_SCREEN=n` renders another screen)
 - **Record a demo:** `Hintshot --demo <displayID> <steps…>` plays a scripted run on one screen without touching the keyboard or the mouse, e.g. `--demo 24 hints wait:0.9 pick:Issues wait:1` (`list` prints the targets); record that screen with `screencapture -v -D<n>`
 - **Run / deploy:** `Scripts/build.sh --install` → copies to `/Applications/Hintshot.app` and relaunches it
 - **Bundle id:** `com.schmedu.hintshot` · menu bar only (`LSUIElement`)
@@ -34,7 +34,7 @@ Hintshot only looks at pixels, so it works on anything that is on screen, and it
 text that isn't selectable at all (images, video, PDFs as pictures, screen shares).
 
 **Goals**
-- One hotkey, labels in well under a second, one or two keystrokes to act.
+- One hotkey, labels on the active screen in about a quarter of a second, also when the Mac is busy; one or two keystrokes to act.
 - Click anything: text, buttons, icons.
 - Copy any visible text by picking its first and last word.
 - All on-device (Apple Vision), nothing leaves the Mac.
@@ -50,9 +50,10 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | Component | File | Role |
 |-----------|------|------|
 | Detector | `Sources/HintshotCore/Detector.swift` | Vision OCR → lines (reading order) and words with boxes; phrases (words split at wide gaps); icons (edge blobs that aren't text). Per screen in pixels, then placed into global points and merged across screens |
+| ScreenReader | `Sources/HintshotCore/ScreenReader.swift` | Order of reading: a quick pass over every screen (focused one first), then the full pass in the same order; can be cancelled in the middle |
 | Hints | `Sources/HintshotCore/Hints.swift` | Vimium's hint-code algorithm, alphabet `sadfjklewcmpgh` |
 | CopyText | `Sources/HintshotCore/CopyText.swift` | Text between two words; keeps to the column the two words span; widens to whitespace |
-| HintSession | `Sources/HintshotCore/HintSession.swift` | State machine for one overlay: targets, codes, typed keys, modes → actions |
+| HintSession | `Sources/HintshotCore/HintSession.swift` | State machine for one overlay: targets, codes, typed keys, modes → actions. Takes readings as they come in; codes that are up never change |
 | AppDelegate | `Sources/Hintshot/AppDelegate.swift` | Menu bar item, hotkey, permissions, capture → overlay → action |
 | Overlay | `Sources/Hintshot/Overlay.swift` | Non-activating full-screen panel and the Vimium-style drawing |
 | Capture | `Sources/Hintshot/Capture.swift` | ScreenCaptureKit screenshots of every display at once, without Hintshot's own windows |
@@ -63,10 +64,20 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
 | DemoRun | `Sources/Hintshot/DemoRun.swift` | `--demo` mode: same capture, detection, codes and overlay on one screen, played from a script; presses the target through Accessibility instead of the real mouse |
 
-Flow: hotkey → screenshots of all displays → one overlay per screen shows "Reading the
-screen…" → detection of every screen in parallel (~0.7 s for one Retina screen, ~1.2 s for
-two) → one session over all screens, in global points → labels → keys → overlays close →
-action on the real screen.
+Flow: hotkey → screenshots of all displays (~0.1 s) → one overlay per screen → quick pass on
+the focused screen: its labels are up (~0.15 s) → quick pass on the other screens (~0.1 s
+each) → full pass per screen (0.3–0.7 s each, several seconds when the Mac is busy): adds the
+labels the quick pass missed and brings the text for copying → keys → overlays close, reading
+stops → action on the real screen.
+
+**Two passes.** Vision's `.fast` text recognition misreads letters but finds where they are,
+and clicking needs nothing more. `.accurate` is about five times slower and was measured at
+3.5–17 s for two screens at night while macOS wrote notification summaries (Apple Intelligence);
+picking the GPU or CPU for it made no difference. Vision queues the requests of one
+process, so a full pass still running would hold up the next quick one: closing cancels it.
+
+**Codes never change.** Each batch of targets (a screen, a pass) gets codes with a beginning
+of its own; the first batch leaves up to two first letters (G, H) unused for the later ones.
 
 ---
 
@@ -81,6 +92,7 @@ action on the real screen.
 | 3 | Icon detection: edge blobs 9–56 pt that aren't text, not touching the screen edge | 🔧 finds toolbar/card icons and checkmarks; can't tell clickable from decorative |
 | 4 | Misread ✓ ("V Unlimited…") dropped from the text, ✓ becomes an icon | ✅ |
 | 5 | Vimium hint codes: shortest prefix-free codes, first letters spread out | ✅ |
+| 7 | Labels from a quick pass, focused screen first; later passes only add labels, codes on screen stay | 🟡 on screenshots (`--render`) 0.16 s instead of 1.2–1.4 s for two screens; live timing in the log |
 | 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | ✅ |
 
 ### 3.2 Click mode (hotkey)
@@ -88,7 +100,7 @@ action on the real screen.
 | # | Feature | Status |
 |---|---------|--------|
 | 1 | Hyper+F (Caps Lock → ⌃⌥⇧⌘ via Karabiner, + F) opens hints on every screen at once; again closes them | 🟡 Hyper+F and all screens new; one screen under the mouse ✅ worked |
-| 7 | The screen with the active window (else the mouse's) gets the shortest codes; the other screen may need a third letter | 🟡 logic tested |
+| 7 | The screen with the active window (else the mouse's) gets the shortest codes; hints on the others start with G or H and mostly have three letters | 🟡 logic tested |
 | 2 | Typing a hint clicks the centre of the target | ✅ |
 | 3 | ⇧ on the last letter → right-click; ⌥ → move the mouse there (hover); ⌘ → double-click (waits until ⌘ is let go, so the app sees a plain double-click) | 🟡 |
 | 6 | Clicks land like real ones: focus never leaves the app, pointer arrives first, 40 ms between press and release | ✅ System Settings ‹ works first try |
@@ -99,7 +111,7 @@ action on the real screen.
 
 | # | Feature | Status |
 |---|---------|--------|
-| 1 | V switches to copy mode: a hint on every word, faint boxes show what was read | 🟡 drawing seen in `--render` |
+| 1 | V switches to copy mode: a hint on every word, faint boxes show what was read. Shows "Reading the text…" until the full pass has the screen | 🟡 drawing seen in `--render` |
 | 2 | Pick the first word, then the last: the text in between goes to the clipboard | 🟡 logic ✅ (tests + `--render`), live clipboard not yet |
 | 3 | Stays in one column: lines beside the selection (other cards) are skipped | ✅ tests + Chrome screenshot |
 | 4 | ⏎ after the first word copies just that word; ⌫ un-picks it | 🟡 |
@@ -140,7 +152,8 @@ action on the real screen.
 - OCR confuses look-alike glyphs (capital I / lowercase l in Helvetica). Use ⇧ copy (select in the app) when exact characters matter.
 - Icon detection is a heuristic: it misses low-contrast icons and labels decorative ones.
 - Labels can overlap on dense text; typing the first letter thins them out.
-- Two screens take ~1.2 s to read instead of ~0.7 s for one (Vision runs them partly in parallel).
+- Copy mode waits for the full pass: 0.5–1 s after the hints open, several seconds while macOS runs its own on-device AI (notification summaries).
+- Virtual displays (agent screens) get hints too; they are read after the focused screen.
 - macOS asks again every so often whether Hintshot may keep recording the screen (Sequoia+ behaviour for all screen-capture apps).
 - After granting Screen Recording the app may need a quit and reopen before captures work.
 
@@ -160,6 +173,7 @@ action on the real screen.
 
 - Hyper+F opens and closes the hints; in Finder, check whether Hintshot or Alfred's NewFile gets it.
 - With the MacBook and the Dell: labels on both screens, lined up with what they label on the Dell too; the screen with the active window has the two-letter codes; a click on the other screen lands.
+- Speed on the real screens: `log show --predicate 'subsystem == "com.schmedu.hintshot"' --last 1d` has "screen N (focus) quick 0.xx s after the key", also at a time when notification summaries run.
 - Type a hint: the click lands on the target, on the MacBook screen and on the Dell.
 - ⇧ / ⌥ / ⌘ variants do right-click / hover / double-click.
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
@@ -170,6 +184,7 @@ action on the real screen.
 
 ## Changelog
 
+- 2026-12-31 — Hints appear about seven times faster: labels come from a quick pass on the active screen first (0.16 s instead of 1.2 s for two screens), the other screens and the accurate pass add theirs without changing a code. Closing the hints stops the reading. `build.sh --install` only quits the installed app.
 - 2026-12-31 — `--demo` mode: plays a scripted run on one screen, for recording a demo while someone works on the others.
 - 2026-12-17 — Hints on all screens at once (no more moving the mouse to the right screen); the active window's screen gets the shortest codes; copy mode narrows to the first word's screen.
 - 2026-12-17 — Hotkey moved to Hyper+F (was ⌥⇧Space).
