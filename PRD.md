@@ -93,6 +93,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 | 4 | Misread ✓ ("V Unlimited…") dropped from the text, ✓ becomes an icon | ✅ |
 | 5 | Vimium hint codes: shortest prefix-free codes, first letters spread out | ✅ |
 | 7 | Labels from a quick pass, focused screen first; later passes only add labels, codes on screen stay | ✅ live on three screens: 0.38 s right after a restart, then 0.24 and 0.23 s (27 test runs: median 0.28 s, slowest 0.45 s); the old one needed 1.2 s at best just to read two screens |
+| 8 | One hint per text: the accurate pass adds none on a phrase that has one (a name in it, a badge), punctuation (`@` `/` `:` `&`) is no icon; an icon the quick pass read as a letter ("○ Inbox" as "O Inbox") gets its own hint beside the text's | ✅ on screenshots of X and MiniTerm; 🟡 live |
 | 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | ✅ |
 
 ### 3.2 Click mode (hotkey)
@@ -151,7 +152,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 - OCR confuses look-alike glyphs (capital I / lowercase l in Helvetica). Use ⇧ copy (select in the app) when exact characters matter.
 - Icon detection is a heuristic: it misses low-contrast icons and labels decorative ones.
-- Labels can overlap on dense text; typing the first letter thins them out.
+- Labels can overlap on dense text; typing the first letter thins them out. An icon's label moves left of its text's label, other neighbours can still cover each other.
 - Copy mode waits for the full pass: 0.5–1 s after the hints open, several seconds while macOS runs its own on-device AI (notification summaries).
 - Virtual displays (agent screens) get hints too; they are read after the focused screen.
 - macOS asks again every so often whether Hintshot may keep recording the screen (Sequoia+ behaviour for all screen-capture apps).
@@ -171,6 +172,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## 7. Verification owed
 
+- Hyper+F over MiniTerm: no two labels on top of each other at the start of a chat row, also a second after the hints came up.
 - Hyper+F opens and closes the hints; in Finder, check whether Hintshot or Alfred's NewFile gets it.
 - With the MacBook and the Dell: labels on both screens, lined up with what they label on the Dell too; the screen with the active window has the two-letter codes; a click on the other screen lands.
 - Speed on the real screens: `log show --predicate 'subsystem == "com.schmedu.hintshot"' --last 1d` has "screen N (focus) quick: read 0.xx s, labelled 0.xx s after the key", also at a time when notification summaries run.
@@ -184,6 +186,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## Changelog
 
+- 2026-12-31 — No more double hints on the same text: the accurate pass no longer labels pieces of a phrase that already has a hint, `@`, `/`, `:` and `&` no longer count as icons, and an icon's label sits left of its text's label instead of under it.
 - 2026-12-31 — `--demo` takes `keys:<seconds>`, the pause between the letters of a code, so viewers can follow.
 - 2026-12-31 — `--demo` can right-click, copy (V) and pick icons; copied text never touches the clipboard.
 - 2026-12-31 — `--demo` reads in the app's two passes, so recordings show the real speed.

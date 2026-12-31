@@ -27,13 +27,16 @@ func codesArePrefixFreeAndShort(count: Int) {
 
 /// Two columns of text at Retina size, like two cards side by side.
 private func twoColumns() -> CGImage {
+    columns([("Alpha beta gamma", "Zeta eta theta"), ("Delta epsilon", "Omega kappa"), ("Lambda mu", "Nu xi omicron")])
+}
+
+private func columns(_ rows: [(String, String)]) -> CGImage {
     let W = 1800, H = 520
     let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
     ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
     let font = CTFontCreateWithName("Helvetica" as CFString, 40, nil)
-    let rows = [("Alpha beta gamma", "Zeta eta theta"), ("Delta epsilon", "Omega kappa"), ("Lambda mu", "Nu xi omicron")]
     for (i, row) in rows.enumerated() {
         for (x, text) in [(80, row.0), (1000, row.1)] {
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
@@ -83,6 +86,15 @@ private func word(_ text: String, _ d: Detection) throws -> Int {
     var last = HintSession.Outcome.ignored
     for c in first { last = s.press(KeyPress(char: c, shift: true)) }
     guard case .act(.click(_, .right)) = last else { Issue.record("expected a right-click, got \(last)"); return }
+}
+
+@Test func eachPhraseHasOneHintAfterBothPasses() throws {
+    let image = columns([("@copypastecorpo", "Business & finance"), ("Replying to @eddie", "src/main/app")])
+    let s = HintSession(mode: .click)
+    for pass in [Detector.Pass.quick, .full] {
+        s.add(try Detector.detect(image, scale: 2, pass: pass).placed(at: .zero, pointsPerPixel: 0.5, screen: 0), screen: 0, pass: pass)
+        #expect(s.targets.count == 4)   // no extra ones for @, & and /
+    }
 }
 
 // MARK: Several screens
@@ -186,6 +198,47 @@ func laterBatchesNeverChangeACode(screens: Int, perScreen: Int) {
     #expect(s.targets.allSatisfy { $0.screen == 0 })    // a word is picked: its screen only
     _ = s.press(KeyPress(special: .backspace))
     #expect(s.targets.count == 10)
+}
+
+/// One phrase out of several words, and icons, on one screen.
+private func row(_ words: [(String, CGRect)], icons: [CGRect] = []) -> Detection {
+    var d = Detection(), at = 0
+    let rect = words.dropFirst().reduce(words.first?.1 ?? .zero) { $0.union($1.1) }
+    if !words.isEmpty {
+        d.lines = [Line(text: words.map(\.0).joined(separator: " "), rect: rect, words: Array(words.indices))]
+        d.segments = [Segment(rect: rect, words: Array(words.indices))]
+    }
+    for (text, r) in words {
+        d.words.append(Word(text: text, rect: r, line: 0, range: NSRange(location: at, length: text.utf16.count)))
+        at += text.utf16.count + 1
+    }
+    d.icons = icons.map { Icon(rect: $0) }
+    return d
+}
+
+@Test func aPieceOfAHintedPhraseGetsNoSecondHint() {
+    let s = HintSession(mode: .click)
+    // "Kevin Taron ✓ and 35 others": one phrase for the quick pass…
+    s.add(row([("Kevin", CGRect(x: 546, y: 466, width: 40, height: 15)), ("Taron", CGRect(x: 590, y: 466, width: 40, height: 15)),
+               ("and", CGRect(x: 652, y: 466, width: 30, height: 15)), ("others", CGRect(x: 686, y: 466, width: 186, height: 15))]),
+          screen: 0, pass: .quick)
+    let codes = s.codes
+    // …the full one cuts it at the badge, and draws looser boxes.
+    s.add(row([("Kevin", CGRect(x: 542, y: 462, width: 44, height: 20)), ("Taron", CGRect(x: 588, y: 462, width: 44, height: 20))],
+              icons: [CGRect(x: 634, y: 466, width: 14, height: 14)]), screen: 0, pass: .full)
+    #expect(s.codes == codes)
+}
+
+@Test func anIconReadAsALetterGetsItsOwnHintBesideTheText() throws {
+    let s = HintSession(mode: .click)
+    let text = CGRect(x: 86, y: 430, width: 114, height: 12)
+    s.add(row([("O", CGRect(x: 71, y: 430, width: 8, height: 12)), ("Inbox", text)]), screen: 0, pass: .quick)
+    let code = s.codes[0], ring = CGRect(x: 69, y: 431, width: 11, height: 11)
+    s.add(row([], icons: [ring]), screen: 0, pass: .full)
+    try #require(s.targets.count == 2)
+    #expect(s.codes[0] == code)
+    #expect(s.targets[0].rect == text)      // the phrase's label moves off the ring
+    #expect(s.targets[1].rect == ring)
 }
 
 @Test func quickPassFindsThePhrases() throws {

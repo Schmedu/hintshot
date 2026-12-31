@@ -33,7 +33,7 @@ public final class HintSession {
     public struct Target: Sendable {
         public enum Kind: Sendable { case word(Int), segment(Int), icon(Int) }
         public let kind: Kind
-        public let rect: CGRect
+        public internal(set) var rect: CGRect
         public let screen: Int
         public var isText: Bool { if case .icon = kind { return false } else { return true } }
     }
@@ -73,7 +73,7 @@ public final class HintSession {
     }
 
     /// One pass over one screen. Hints that are already up keep their codes: whoever is about to
-    /// type one must not find it changed. What's new gets codes of its own.
+    /// type one must not find it changed. What has no hint yet gets a code of its own.
     public func add(_ d: Detection, screen: Int, pass: Detector.Pass) {
         if pass == .full { full[screen] = d } else { quick[screen] = d }
         if mode == .copy {
@@ -83,8 +83,7 @@ public final class HintSession {
         guard let old = detection, !free.isEmpty else { rebuild(); return }
         let all = Detection.merged([old, d])
         detection = all
-        let fresh = list(all, words: old.words.count, segments: old.segments.count, icons: old.icons.count)
-            .filter { new in !targets.contains { Self.hits($0, new) } }
+        let fresh = unhinted(list(all, words: old.words.count, segments: old.segments.count, icons: old.icons.count))
         targets += fresh
         codes += nextCodes(fresh.count, later: later)
     }
@@ -100,10 +99,42 @@ public final class HintSession {
         }
     }
 
-    /// Clicking `old` would click `new` too, so `new` needs no hint of its own.
-    private static func hits(_ old: Target, _ new: Target) -> Bool {
-        old.screen == new.screen
-            && new.rect.insetBy(dx: -3, dy: -3).contains(CGPoint(x: old.rect.midX, y: old.rect.midY))
+    /// What a second reading found that has no hint yet. The two passes cut the same thing up
+    /// differently, so go by where it is, not by what it says.
+    private func unhinted(_ found: [Target]) -> [Target] {
+        let up = targets
+        return found.filter { new in
+            let near = up.indices.filter { up[$0].screen == new.screen }
+            // Clicking the old one would click the new one too.
+            if near.contains(where: { Self.covers(new.rect, up[$0].rect) }) { return false }
+            // A piece of a phrase that has its hint: a name in it, a badge, a bracket.
+            guard let i = near.first(where: { up[$0].isText && Self.isPart(new, of: up[$0]) }) else { return true }
+            // Unless the quick pass took an icon for the first letter ("○ Inbox" read as "O Inbox").
+            // It may be a checkbox, so it gets a hint; the phrase's own moves on to where its text starts.
+            guard !new.isText, let text = textAfterIcon(new.rect, in: up[i]) else { return false }
+            targets[i].rect = text
+            return true
+        }
+    }
+
+    /// The rest of a phrase whose first "word" is one letter exactly where the icon is.
+    private func textAfterIcon(_ icon: CGRect, in phrase: Target) -> CGRect? {
+        guard case .segment(let s) = phrase.kind, let d = detection else { return nil }
+        let words = d.segments[s].words.map { d.words[$0] }
+        guard words.count > 1, words[0].text.count == 1,
+              Self.covers(icon, words[0].rect), Self.covers(words[0].rect, icon) else { return nil }
+        return words.dropFirst(2).reduce(words[1].rect) { $0.union($1.rect) }
+    }
+
+    private static func isPart(_ new: Target, of phrase: Target) -> Bool {
+        // The full pass draws looser boxes around text than the quick one, so its middle has to do.
+        new.isText ? covers(phrase.rect, new.rect) : phrase.rect.insetBy(dx: -slack, dy: -slack).contains(new.rect)
+    }
+
+    /// The passes' boxes for the same thing differ by a few points.
+    private static let slack: CGFloat = 3
+    private static func covers(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.insetBy(dx: -slack, dy: -slack).contains(CGPoint(x: b.midX, y: b.midY))
     }
 
     /// Indices of targets whose code still matches what has been typed.

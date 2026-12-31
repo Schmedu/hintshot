@@ -94,7 +94,11 @@ public enum Detector {
         d.size = CGSize(width: image.width, height: image.height)
         try recognizeText(image, request, into: &d)
         buildSegments(&d, tightBoxes: request.recognitionLevel == .fast)
-        if let edges = edges() { d.icons = findIcons(edges, words: d.words, scale: scale).map { Icon(rect: $0) } }
+        if let edges = edges() {
+            d.icons = findIcons(edges, words: d.words, scale: scale)
+                .filter { !isPunctuation($0, in: d, scale: scale) }
+                .map { Icon(rect: $0) }
+        }
         return d
     }
 
@@ -240,6 +244,24 @@ public enum Detector {
             }
         }
         return edge
+    }
+
+    /// Whether a blob is a sign the word boxes leave out: between the words of a phrase (/ : &), or
+    /// stuck to its first or last word (@name). It clicks the phrase, which has its own hint.
+    private static func isPunctuation(_ icon: CGRect, in d: Detection, scale: CGFloat) -> Bool {
+        let near = 3 * scale
+        return d.segments.contains { phrase in
+            if phrase.rect.insetBy(dx: -near, dy: -near).contains(icon) { return true }
+            guard sameRow(phrase.rect, icon), icon.height < 1.5 * phrase.rect.height,
+                  let first = phrase.words.first, let last = phrase.words.last else { return false }
+            let text = d.lines[d.words[first].line].text as NSString
+            func sign(at i: Int) -> Bool {
+                guard i >= 0, i < text.length, let c = text.substring(with: NSRange(location: i, length: 1)).first else { return false }
+                return c.isASCII && !c.isWhitespace && !c.isLetter && !c.isNumber
+            }
+            return abs(phrase.rect.minX - icon.maxX) < near && sign(at: d.words[first].range.location - 1)
+                || abs(icon.minX - phrase.rect.maxX) < near && sign(at: NSMaxRange(d.words[last].range))
+        }
     }
 
     /// Small blobs of sharp edges that aren't text: toolbar icons, chevrons, checkboxes.

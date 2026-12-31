@@ -82,18 +82,35 @@ final class OverlayView: NSView {
                 NSBezierPath(roundedRect: pt(d.words[s].rect).insetBy(dx: -2, dy: -1.5), xRadius: 2, yRadius: 2).fill()
             }
         }
-        for i in session.visible where session.targets[i].screen == screenIndex {
-            drawLabel(session.codes[i], for: session.targets[i])
-        }
+        drawLabels()
         drawHelp()
     }
 
-    private func drawLabel(_ code: String, for t: HintSession.Target) {
-        let typedCount = session.typed.count
+    private func drawLabels() {
+        let here = session.visible.filter { session.targets[$0].screen == screenIndex }
+        let labels = here.map { label(session.codes[$0]) }
+        var frames = zip(here, labels).map { labelFrame($1.size(), for: session.targets[$0]) }
+        // An icon right before its text: move its label aside, or the text's label hides half the code.
+        let texts = here.indices.filter { session.targets[here[$0]].isText }
+        for n in here.indices where !session.targets[here[n]].isText {
+            let icon = session.targets[here[n]].rect
+            guard let t = texts.first(where: {
+                let text = session.targets[here[$0]].rect
+                return text.minX > icon.midX && Detector.sameRow(text, icon) && frames[$0].intersects(frames[n])
+            }) else { continue }
+            frames[n].origin.x = max(0, frames[t].minX - frames[n].width)
+        }
+        for (text, frame) in zip(labels, frames) { drawLabel(text, in: frame) }
+    }
+
+    private func label(_ code: String) -> NSAttributedString {
         let text = NSMutableAttributedString(string: code.uppercased(),
                                              attributes: [.font: Self.font, .foregroundColor: Self.ink])
-        text.addAttribute(.foregroundColor, value: Self.typedInk, range: NSRange(location: 0, length: typedCount))
-        let size = text.size()
+        text.addAttribute(.foregroundColor, value: Self.typedInk, range: NSRange(location: 0, length: session.typed.count))
+        return text
+    }
+
+    private func labelFrame(_ size: CGSize, for t: HintSession.Target) -> CGRect {
         let box = CGSize(width: ceil(size.width) + 6, height: ceil(size.height) + 2)
         let r = pt(t.rect)
         // Text: sit over the word's top-left corner so the word stays readable. Icons: top-left.
@@ -102,8 +119,10 @@ final class OverlayView: NSView {
             : CGPoint(x: r.minX - 4, y: r.minY - 4)
         origin.x = min(max(0, origin.x), bounds.width - box.width)
         origin.y = min(max(0, origin.y), bounds.height - box.height)
-        let rect = CGRect(origin: origin, size: box)
+        return CGRect(origin: origin, size: box)
+    }
 
+    private func drawLabel(_ text: NSAttributedString, in rect: CGRect) {
         let path = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
