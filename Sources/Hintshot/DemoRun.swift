@@ -8,7 +8,11 @@ import HintshotCore
 /// Accessibility instead of with the real mouse.
 ///
 /// Steps: `wait:<seconds>`, `hints` (open them), `pick:<text>` (type the code of the target that
-/// reads like this, an exact match first), `pick:<text>@<n>` (the n-th such target), `list` (print the targets), `close`.
+/// reads like this, an exact match first), `pick:<text>@<n>` (the n-th such target), `right:<text>` (the same
+/// with ⇧: right-click), `dismiss` (close the menu a right-click opened), `copy` (V: copy mode; the next two
+/// picks are the first and the last word), `list` (print the targets), `close`.
+/// `icon:<x>,<y>` picks the icon nearest to that spot, in points from the screen's top-left corner.
+/// Copied text is only shown and printed: the clipboard belongs to whoever is working.
 final class DemoRun: NSObject, NSApplicationDelegate {
     private let display: CGDirectDisplayID
     private let steps: [String]
@@ -16,6 +20,9 @@ final class DemoRun: NSObject, NSApplicationDelegate {
     private var view: OverlayView?
     private var session: HintSession?
     private var reader: ScreenReader?
+    private let toast = Toast()
+    /// The app whose menu a right-click opened.
+    private var menuOwner: pid_t?
     /// Pause between the two letters of a code: a relaxed typist.
     private let keyPause: Duration = .milliseconds(280)
 
@@ -43,6 +50,12 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         case "wait": try await Task.sleep(for: .seconds(Double(arg) ?? 1))
         case "hints": try await open()
         case "pick": try await pick(arg)
+        case "right": try await pick(arg, rightClick: true)
+        case "icon": try await pickIcon(arg)
+        case "dismiss": dismissMenu()
+        case "copy":
+            _ = session?.press(KeyPress(char: "v"))
+            view?.needsDisplay = true
         case "close": close()
         case "list":
             for i in session?.targets.indices ?? 0..<0 { print(session!.codes[i], label(i), session!.targets[i].rect) }
@@ -99,14 +112,16 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         }
     }
 
-    @MainActor private func pick(_ arg: String) async throws {
+    @MainActor private func pick(_ arg: String, rightClick: Bool = false) async throws {
         guard let session else { throw Capture.Failure(errorDescription: "pick without hints") }
         // The quick pass misreads letters, so the name is looked up in what the full pass read;
         // the code is the one that has been on screen since the quick pass.
         while session.isReading { try await Task.sleep(for: .milliseconds(20)) }
         guard let d = session.detection else { return }
         let bits = arg.split(separator: "@").map(String.init)
-        let named = d.segments.map { (text: $0.words.map { d.words[$0].text }.joined(separator: " "), rect: $0.rect) }
+        let named = session.mode == .copy
+            ? d.words.map { (text: $0.text.trimmingCharacters(in: .punctuationCharacters), rect: $0.rect) }
+            : d.segments.map { (text: $0.words.map { d.words[$0].text }.joined(separator: " "), rect: $0.rect) }
         let exact = named.filter { $0.text.caseInsensitiveCompare(bits[0]) == .orderedSame }
         let matches = exact.isEmpty ? named.filter { $0.text.localizedCaseInsensitiveContains(bits[0]) } : exact
         let n = bits.count > 1 ? (Int(bits[1]) ?? 1) - 1 : 0
@@ -117,15 +132,41 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         guard let i = session.targets.indices.first(where: {
             session.targets[$0].isText && spot.contains(CGPoint(x: session.targets[$0].rect.midX, y: session.targets[$0].rect.midY))
         }) else { throw Capture.Failure(errorDescription: "“\(matches[n].text)” has no hint") }
-        let code = session.codes[i]
-        print("“\(matches[n].text)” is \(code.uppercased())")
+        print("“\(matches[n].text)” is \(session.codes[i].uppercased())")
+        try await type(session.codes[i], in: session, rightClick: rightClick)
+    }
+
+    @MainActor private func pickIcon(_ arg: String) async throws {
+        guard let session else { throw Capture.Failure(errorDescription: "icon without hints") }
+        while session.isReading { try await Task.sleep(for: .milliseconds(20)) }
+        let xy = arg.split(separator: ",").compactMap { Double($0) }
+        guard xy.count == 2 else { throw Capture.Failure(errorDescription: "icon needs x,y") }
+        let origin = CGDisplayBounds(display).origin
+        func distance(_ i: Int) -> CGFloat {
+            hypot(session.targets[i].rect.midX - origin.x - xy[0], session.targets[i].rect.midY - origin.y - xy[1])
+        }
+        guard let i = session.targets.indices.filter({ !session.targets[$0].isText }).min(by: { distance($0) < distance($1) }) else {
+            throw Capture.Failure(errorDescription: "no icons")
+        }
+        print("icon is \(session.codes[i].uppercased()), \(Int(distance(i))) pt away")
+        try await type(session.codes[i], in: session)
+    }
+
+    /// Types a code letter by letter and does what it stands for.
+    @MainActor private func type(_ code: String, in session: HintSession, rightClick: Bool = false) async throws {
         for (i, c) in code.enumerated() {
             if i > 0 { try await Task.sleep(for: keyPause) }
-            switch session.press(KeyPress(char: c)) {
-            case .act(.click(let point, _)):
+            switch session.press(KeyPress(char: c, shift: rightClick && i == code.count - 1)) {
+            case .act(.click(let point, let kind)):
                 close()
                 try await Task.sleep(for: .milliseconds(50))
-                try press(at: point)
+                if kind == .right { try showMenu(at: point) } else { try press(at: point) }
+                return
+            case .act(.copy(let text)):
+                close()
+                print("copied “\(text)”")
+                toast.show("Copied “\(text.replacingOccurrences(of: "\n", with: " ⏎ "))”",
+                           on: NSScreen.screens.first { $0.displayID == display })
                 return
             default: view?.needsDisplay = true
             }
@@ -134,8 +175,8 @@ final class DemoRun: NSObject, NSApplicationDelegate {
 
     // MARK: Pressing without the mouse
 
-    /// Presses whatever is at `point` in the frontmost window there.
-    private func press(at point: CGPoint) throws {
+    /// What is at `point` in the frontmost window there, and the app it belongs to.
+    private func element(at point: CGPoint) throws -> (AXUIElement, pid_t) {
         let me = ProcessInfo.processInfo.processIdentifier
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let hit = windows.first { w in
@@ -148,10 +189,46 @@ final class DemoRun: NSObject, NSApplicationDelegate {
             throw Capture.Failure(errorDescription: "no window at \(point)")
         }
         var found: AXUIElement?
-        let app = AXUIElementCreateApplication(pid)
-        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &found) == .success, var e = found else {
-            throw Capture.Failure(errorDescription: "nothing to press at \(point)")
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(point.x), Float(point.y), &found) == .success,
+              let found else { throw Capture.Failure(errorDescription: "nothing at \(point)") }
+        return (found, pid)
+    }
+
+    /// The right-click: opens the context menu of what is at `point`.
+    private func showMenu(at point: CGPoint) throws {
+        var (e, pid) = try element(at: point)
+        for _ in 0..<12 {
+            var names: CFArray?
+            AXUIElementCopyActionNames(e, &names)
+            if (names as? [String] ?? []).contains(kAXShowMenuAction) {
+                menuOwner = pid
+                let target = e
+                // The app answers only once its menu is closed again: don't wait for it.
+                DispatchQueue.global().async {
+                    AXUIElementSetMessagingTimeout(target, 0.3)
+                    AXUIElementPerformAction(target, kAXShowMenuAction as CFString)
+                }
+                print("menu of \(attribute(e, kAXRoleAttribute) as? String ?? "?")")
+                return
+            }
+            guard let parent = attribute(e, kAXParentAttribute) else { break }
+            e = parent as! AXUIElement
         }
+        throw Capture.Failure(errorDescription: "no menu at \(point)")
+    }
+
+    /// Esc, sent to that app alone.
+    private func dismissMenu() {
+        guard let pid = menuOwner else { return }
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.postToPid(pid)
+        }
+        menuOwner = nil
+    }
+
+    /// Presses whatever is at `point` in the frontmost window there.
+    private func press(at point: CGPoint) throws {
+        var (e, _) = try element(at: point)
         for _ in 0..<12 {
             var names: CFArray?
             AXUIElementCopyActionNames(e, &names)

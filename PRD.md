@@ -9,7 +9,7 @@ copy text.
 - **Build:** `Scripts/build.sh` → `build/Hintshot.app`, signed with the Developer ID (stable signature, so Screen Recording / Accessibility grants survive rebuilds)
 - **Test:** `swift test` (hint codes, copy logic, real OCR on a rendered two-column image, session key flows)
 - **Try without the screen:** `$(swift build -c release --show-bin-path)/Hintshot --render <in.png> <out.png> [click|copy] [keys]` writes the overlay over a screenshot file and prints when each pass was done and what the keys would do (several screenshots comma-separated = several screens; `HINTSHOT_PASS=quick` stops at the first labels, `HINTSHOT_SCREEN=n` renders another screen)
-- **Record a demo:** `Hintshot --demo <displayID> <steps…>` plays a scripted run on one screen without touching the keyboard or the mouse, e.g. `--demo 24 hints wait:0.9 pick:Issues wait:1` (`list` prints the targets); record that screen with `screencapture -v -D<n>`
+- **Record a demo:** `Hintshot --demo <displayID> <steps…>` plays a scripted run on one screen without touching the keyboard or the mouse, e.g. `--demo 24 hints wait:0.9 pick:Issues wait:1` (`list` prints the targets; `right:`, `dismiss`, `copy` and `icon:x,y` do the other modes, see `DemoRun.swift`); record that screen with `screencapture -v -D<n>`
 - **Run / deploy:** `Scripts/build.sh --install` → copies to `/Applications/Hintshot.app` and relaunches it
 - **Bundle id:** `com.schmedu.hintshot` · menu bar only (`LSUIElement`)
 
@@ -184,6 +184,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## Changelog
 
+- 2026-12-31 — `--demo` can right-click, copy (V) and pick icons; copied text never touches the clipboard.
 - 2026-12-31 — `--demo` reads in the app's two passes, so recordings show the real speed.
 - 2026-12-31 — Hints appear in about 0.3 s instead of 1.3 s and more (up to 17 s while macOS ran its own AI): labels come from a quick pass on the active screen first, the other screens and the accurate pass add theirs without changing a code. Closing the hints stops the reading. The overlay windows are kept and no longer fade in and out; a new one sometimes held up the drawing for half a second. `build.sh --install` only quits the installed app.
 - 2026-12-31 — `--demo` mode: plays a scripted run on one screen, for recording a demo while someone works on the others.
