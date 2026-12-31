@@ -50,6 +50,7 @@ enum BackgroundClick {
         func post(_ type: CGEventType, clicks: Int64) {
             guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p,
                                   mouseButton: right ? .right : .left) else { return }
+            e.flags = [] // not the ⇧ someone happens to hold down in another app
             e.setIntegerValueField(.mouseEventClickState, value: clicks)
             for field: UInt32 in [51, 91, 92] { // the window the event belongs to
                 CGEventField(rawValue: field).map { e.setIntegerValueField($0, value: Int64(window)) }

@@ -186,6 +186,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## Changelog
 
+- 2026-12-31 — `--demo` clicks no longer pick up a ⇧ or ⌘ that someone holds down in another app.
 - 2026-12-31 — `--demo` also clicks in apps without Accessibility (seen in Inkscape: Accessibility offers 3 buttons, Hintshot finds over 100), `righticon:x,y` right-clicks an icon.
 - 2026-12-31 — No more double hints on the same text: the accurate pass no longer labels pieces of a phrase that already has a hint, `@`, `/`, `:` and `&` no longer count as icons, and an icon's label sits left of its text's label instead of under it.
 - 2026-12-31 — `--demo` takes `keys:<seconds>`, the pause between the letters of a code, so viewers can follow.
