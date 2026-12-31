@@ -4,9 +4,9 @@ Vimium for the whole Mac, working only from screenshots: press a hotkey, every w
 button and icon on the screen gets a short letter code, type it to click there or to
 copy text.
 
-- **Repo:** `~/WebStormProjects/hintshot` (SwiftPM, AppKit, Vision, ScreenCaptureKit)
+- **Repo:** [github.com/Schmedu/hintshot](https://github.com/Schmedu/hintshot), public, MIT (SwiftPM, AppKit, Vision, ScreenCaptureKit)
 - **Last updated:** 2026-12-31  ·  history in [§ Changelog](#changelog)
-- **Build:** `Scripts/build.sh` → `build/Hintshot.app`, signed with the Developer ID (stable signature, so Screen Recording / Accessibility grants survive rebuilds)
+- **Build:** `Scripts/build.sh` → `build/Hintshot.app`, signed with the Developer ID or an Apple Development certificate (stable signature, so Screen Recording / Accessibility grants survive rebuilds); without one it is ad-hoc signed. `SIGN_IDENTITY` picks one (`-` for none). Needs Xcode
 - **Test:** `swift test` (hint codes, copy logic, real OCR on a rendered two-column image, session key flows)
 - **Try without the screen:** `$(swift build -c release --show-bin-path)/Hintshot --render <in.png> <out.png> [click|copy] [keys]` writes the overlay over a screenshot file and prints when each pass was done and what the keys would do (several screenshots comma-separated = several screens; `HINTSHOT_PASS=quick` stops at the first labels, `HINTSHOT_SCREEN=n` renders another screen)
 - **Record a demo:** `Hintshot --demo <displayID> <steps…>` plays a scripted run on one screen without touching the keyboard or the mouse, e.g. `--demo 24 hints wait:0.9 pick:Issues wait:1` (`list` prints the targets; `right:`, `dismiss`, `copy` and `icon:x,y` do the other modes, see `DemoRun.swift`); record that screen with `screencapture -v -D<n>`
@@ -29,7 +29,7 @@ copy text.
 ## 1. Vision & goals
 
 Homerow, Shortcat and Vimac read the macOS accessibility tree, so they go blind wherever
-an app doesn't expose one: canvas apps, games, remote desktops, video, many Electron apps.
+an app doesn't expose one: canvas apps, games, remote desktops, video.
 Hintshot only looks at pixels, so it works on anything that is on screen, and it can copy
 text that isn't selectable at all (images, video, PDFs as pictures, screen shares).
 
@@ -41,7 +41,7 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 
 **Non-goals (for now)**
 - Scrolling, typing into fields, multi-display hinting at once.
-- Distributing it (notarisation, updates).
+- Ready-made downloads (notarisation, updates): people build it themselves.
 
 ---
 
@@ -59,6 +59,7 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | Capture | `Sources/Hintshot/Capture.swift` | ScreenCaptureKit screenshots of every display at once, without Hintshot's own windows |
 | Input | `Sources/Hintshot/Input.swift` | Synthetic clicks, drags, ⌘C (CGEvent) on a background queue; waits for ⇧/⌥/⌘ to be released; logs to `com.schmedu.hintshot` |
 | HotKey | `Sources/Hintshot/HotKey.swift` | Carbon global hotkey (needs no permission) |
+| HotKeyCombo | `Sources/HintshotCore/HotKeyCombo.swift` | Reads a hotkey written as text (`opt+shift+space`), refuses ones that would block normal typing |
 | KeyTap | `Sources/Hintshot/KeyTap.swift` | Event tap that takes the keys while the hints are up, so focus never leaves the app underneath |
 | Toast | `Sources/Hintshot/Toast.swift` | Short message at the bottom of the screen |
 | SelfTest | `Sources/Hintshot/SelfTest.swift` | `--render` mode: whole pipeline on an image file |
@@ -129,6 +130,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 | 2 | Asks for Screen Recording on first launch; Accessibility the first time it has to click | 🟡 |
 | 3 | Keys come through an event tap while the hints are up; the overlay never takes focus and lets mouse clicks through (a click closes the hints). Without Accessibility it falls back to a key window | ✅ tap path |
 | 4 | Hints close themselves after 60 s without a key press (the tap holds the keyboard) | 🟡 |
+| 6 | Another hotkey: `defaults write com.schmedu.hintshot hotkey "opt+shift+space"`, then reopen; one it can't read falls back to Hyper+F with a message | 🟡 reading it is tested |
 | 5 | `--demo`: scripted run on one screen for recordings, leaves keyboard, mouse and focus alone | ✅ recorded on a virtual screen: Chrome and System Settings, 3 hops |
 
 ---
@@ -137,7 +139,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 | Key | Where | Does |
 |-----|-------|------|
-| Hyper+F | anywhere | open / close the hints. Overlaps two Alfred workflows scoped to one app: NewFile in Finder, TerminalFinder in iTerm2 |
+| Hyper+F (can be changed, § 3.4) | anywhere | open / close the hints. Overlaps two Alfred workflows scoped to one app: NewFile in Finder, TerminalFinder in iTerm2 |
 | letters `s a d f j k l e w c m p g h` | hints | type a hint |
 | ⇧ / ⌥ / ⌘ + last letter | click mode | right-click / hover / double-click |
 | Tab | click mode | phrases ↔ single words |
@@ -163,7 +165,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 ## 6. Backlog
 
-- 💡 Configurable hotkey and alphabet.
+- 💡 Configurable alphabet; setting the hotkey in the menu instead of with `defaults`.
 - 💡 A trained UI-element detector (OmniParser-style) instead of the edge heuristic.
 - 💡 Use the accessibility tree where an app has one, screenshots everywhere else.
 - 💡 Scroll mode (hint a scroll area, j/k to scroll).
@@ -181,11 +183,14 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
 - Permission prompts: Screen Recording on first launch, Accessibility on first click; the menu shows both as allowed afterwards.
 - Open at Login toggles.
+- Another hotkey opens and closes the hints.
+- An install by someone else from the README (a build from a fresh clone without a certificate works).
 
 ---
 
 ## Changelog
 
+- 2026-12-31 — Open source: public on GitHub under MIT, with a README for strangers and a demo video (`video/`). The hotkey can be changed; the app builds without a signing certificate.
 - 2026-12-31 — `--demo` clicks no longer pick up a ⇧ or ⌘ that someone holds down in another app.
 - 2026-12-31 — `--demo` also clicks in apps without Accessibility (seen in Inkscape: Accessibility offers 3 buttons, Hintshot finds over 100), `righticon:x,y` right-clicks an icon.
 - 2026-12-31 — No more double hints on the same text: the accurate pass no longer labels pieces of a phrase that already has a hint, `@`, `/`, `:` and `&` no longer count as icons, and an icon's label sits left of its text's label instead of under it.
