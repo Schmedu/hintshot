@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // The open hints, if any: one panel per screen, one session across them.
     private var panels: [OverlayPanel] = []
+    /// One panel per display, kept between openings: macOS sometimes holds up the first drawing
+    /// of a new full-screen window for half a second, not that of one it knows.
+    private var keptPanels: [CGDirectDisplayID: OverlayPanel] = [:]
     private var views: [OverlayView] = []
     private var session: HintSession?
     private var screens: [NSScreen] = []
@@ -38,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if hotKey == nil {
             toast.show("Hintshot: \(Self.hotKeyLabel) is taken by another app. Use the menu bar icon.", seconds: 5)
         }
+        ScreenReader.warmUp()
         if !CGPreflightScreenCaptureAccess() {
             toast.show("Hintshot needs Screen Recording. Allow it in System Settings, then reopen Hintshot.", seconds: 6)
             CGRequestScreenCaptureAccess()
@@ -144,12 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let bounds = screens.map { CGDisplayBounds($0.displayID!) }   // global points, origin top-left
         var panels: [OverlayPanel] = [], views: [OverlayView] = []
         for (i, screen) in screens.enumerated() {
-            let panel = OverlayPanel(screen: screen)
+            let panel = keptPanels[screen.displayID!] ?? OverlayPanel(screen: screen)
+            panel.setFrame(screen.frame, display: false)   // the display may have moved
+            panel.ignoresMouseEvents = false
             let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), session: session,
                                    origin: bounds[i].origin, screenIndex: i)
             panel.contentView = view
             panels.append(panel); views.append(view)
         }
+        keptPanels = Dictionary(uniqueKeysWithValues: zip(screens.map { $0.displayID! }, panels))   // drops displays that are gone
 
         // Preferred: an event tap reads the keys, the overlay never takes focus, so the app
         // underneath stays key and a click lands like a real one (a window that lost focus
@@ -189,11 +196,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.reader = reader
         reader.read(images.indices.map { (images[$0], screens[$0].backingScaleFactor) }, first: focus) { i, pass, d in
             let d = d.placed(at: bounds[i].origin, pointsPerPixel: pointsPerPixel[i], screen: i)
+            let read = Date().timeIntervalSince(pressed)
             DispatchQueue.main.async {
                 guard self.session === session else { return }
                 session.add(d, screen: i, pass: pass)
-                for v in views { v.needsDisplay = true }
-                log.notice("screen \(i, privacy: .public)\(i == focus ? " (focus)" : "", privacy: .public) \(pass == .quick ? "quick" : "full", privacy: .public) \(Date().timeIntervalSince(pressed), format: .fixed(precision: 2), privacy: .public)s after the key, \(session.targets.count, privacy: .public) targets")
+                views[i].needsDisplay = true   // the others keep what they show
+                log.notice("screen \(i, privacy: .public)\(i == focus ? " (focus)" : "", privacy: .public) \(pass == .quick ? "quick" : "full", privacy: .public) read \(read, format: .fixed(precision: 2), privacy: .public)s, labelled \(Date().timeIntervalSince(pressed), format: .fixed(precision: 2), privacy: .public)s after the key, \(session.targets.count, privacy: .public) targets")
             }
         }
     }
@@ -203,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keyTap?.stop(); keyTap = nil
         reader?.cancel(); reader = nil
         idleClose?.cancel(); idleClose = nil
-        for p in panels { p.orderOut(nil) }
+        for p in panels { p.orderOut(nil); p.contentView = nil }
         panels = []; views = []; session = nil
         closedAt = Date()
         // Only the fallback moved focus away; with the tap there is nothing to give back.

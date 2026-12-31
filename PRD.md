@@ -34,7 +34,7 @@ Hintshot only looks at pixels, so it works on anything that is on screen, and it
 text that isn't selectable at all (images, video, PDFs as pictures, screen shares).
 
 **Goals**
-- One hotkey, labels on the active screen in about a quarter of a second, also when the Mac is busy; one or two keystrokes to act.
+- One hotkey, labels on the active screen in about 0.3 s, also when the Mac is busy; one or two keystrokes to act.
 - Click anything: text, buttons, icons.
 - Copy any visible text by picking its first and last word.
 - All on-device (Apple Vision), nothing leaves the Mac.
@@ -65,7 +65,7 @@ text that isn't selectable at all (images, video, PDFs as pictures, screen share
 | DemoRun | `Sources/Hintshot/DemoRun.swift` | `--demo` mode: same capture, detection, codes and overlay on one screen, played from a script; presses the target through Accessibility instead of the real mouse |
 
 Flow: hotkey → screenshots of all displays (~0.1 s) → one overlay per screen → quick pass on
-the focused screen: its labels are up (~0.15 s) → quick pass on the other screens (~0.1 s
+the focused screen: its labels are up (~0.3 s after the key) → quick pass on the other screens (~0.1–0.2 s
 each) → full pass per screen (0.3–0.7 s each, several seconds when the Mac is busy): adds the
 labels the quick pass missed and brings the text for copying → keys → overlays close, reading
 stops → action on the real screen.
@@ -92,7 +92,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 | 3 | Icon detection: edge blobs 9–56 pt that aren't text, not touching the screen edge | 🔧 finds toolbar/card icons and checkmarks; can't tell clickable from decorative |
 | 4 | Misread ✓ ("V Unlimited…") dropped from the text, ✓ becomes an icon | ✅ |
 | 5 | Vimium hint codes: shortest prefix-free codes, first letters spread out | ✅ |
-| 7 | Labels from a quick pass, focused screen first; later passes only add labels, codes on screen stay | 🟡 on screenshots (`--render`) 0.16 s instead of 1.2–1.4 s for two screens; live timing in the log |
+| 7 | Labels from a quick pass, focused screen first; later passes only add labels, codes on screen stay | 🟡 whole path measured with real captures and invisible windows, 3–4 displays: 0.28 s (median of 27), slowest 0.45 s; the old one read two screens in 1.2 s at best |
 | 6 | Vimium-style yellow labels; typed letters dim, non-matching labels disappear | ✅ |
 
 ### 3.2 Click mode (hotkey)
@@ -173,7 +173,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 
 - Hyper+F opens and closes the hints; in Finder, check whether Hintshot or Alfred's NewFile gets it.
 - With the MacBook and the Dell: labels on both screens, lined up with what they label on the Dell too; the screen with the active window has the two-letter codes; a click on the other screen lands.
-- Speed on the real screens: `log show --predicate 'subsystem == "com.schmedu.hintshot"' --last 1d` has "screen N (focus) quick 0.xx s after the key", also at a time when notification summaries run.
+- Speed on the real screens: `log show --predicate 'subsystem == "com.schmedu.hintshot"' --last 1d` has "screen N (focus) quick: read 0.xx s, labelled 0.xx s after the key", also at a time when notification summaries run.
 - Type a hint: the click lands on the target, on the MacBook screen and on the Dell.
 - ⇧ / ⌥ / ⌘ variants do right-click / hover / double-click.
 - V → pick two words → the clipboard has the text; ⏎ single word; ⇧ selects in the app and copies.
@@ -185,7 +185,7 @@ of its own; the first batch leaves up to two first letters (G, H) unused for the
 ## Changelog
 
 - 2026-12-31 — `--demo` reads in the app's two passes, so recordings show the real speed.
-- 2026-12-31 — Hints appear about seven times faster: labels come from a quick pass on the active screen first (0.16 s instead of 1.2 s for two screens), the other screens and the accurate pass add theirs without changing a code. Closing the hints stops the reading. `build.sh --install` only quits the installed app.
+- 2026-12-31 — Hints appear in about 0.3 s instead of 1.3 s and more (up to 17 s while macOS ran its own AI): labels come from a quick pass on the active screen first, the other screens and the accurate pass add theirs without changing a code. Closing the hints stops the reading. The overlay windows are kept and no longer fade in and out; a new one sometimes held up the drawing for half a second. `build.sh --install` only quits the installed app.
 - 2026-12-31 — `--demo` mode: plays a scripted run on one screen, for recording a demo while someone works on the others.
 - 2026-12-17 — Hints on all screens at once (no more moving the mouse to the right screen); the active window's screen gets the shortest codes; copy mode narrows to the first word's screen.
 - 2026-12-17 — Hotkey moved to Hyper+F (was ⌥⇧Space).

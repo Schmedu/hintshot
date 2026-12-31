@@ -13,6 +13,7 @@ final class OverlayPanel: NSPanel {
         hasShadow = false
         isFloatingPanel = true
         hidesOnDeactivate = false
+        animationBehavior = .none   // hints are there at once, and gone at once
         becomesKeyOnlyIfNeeded = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         setFrame(screen.frame, display: false)

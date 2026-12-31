@@ -39,16 +39,29 @@ public final class ScreenReader: @unchecked Sendable {
         let edges = screens.map { Later(image: $0.image) }
         let queue = DispatchQueue.global(qos: .userInteractive)
         for i in order { queue.async { edges[i].work() } }
-        queue.async {
-            for pass in [Detector.Pass.quick, .full] {
-                for i in order {
-                    let request = Detector.textRequest(pass)
-                    guard self.begin(request) else { return }
-                    let d = try? Detector.detect(screens[i].image, scale: screens[i].scale, request: request) { edges[i].value }
-                    guard !self.isCancelled else { return }
-                    found(i, pass, d ?? Detection())
-                }
+        @Sendable func run(_ pass: Detector.Pass) {
+            for i in order {
+                let request = Detector.textRequest(pass)
+                guard self.begin(request) else { return }
+                let d = try? Detector.detect(screens[i].image, scale: screens[i].scale, request: request) { edges[i].value }
+                guard !self.isCancelled else { return }
+                found(i, pass, d ?? Detection())
             }
+        }
+        queue.async {
+            run(.quick)
+            // Nobody is looking at the clock any more: leave the fast lane to the drawing.
+            DispatchQueue.global(qos: .userInitiated).async { run(.full) }
+        }
+    }
+
+    /// Loads the text recognition, so the first hints don't have to wait for it.
+    public static func warmUp() {
+        DispatchQueue.global(qos: .utility).async {
+            guard let blank = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() else { return }
+            for pass in [Detector.Pass.quick, .full] { _ = try? Detector.detect(blank, pass: pass) }
         }
     }
 
