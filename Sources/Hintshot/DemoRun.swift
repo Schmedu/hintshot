@@ -7,7 +7,7 @@ import HintshotCore
 /// overlay as the app, but nothing takes the keyboard, and the target is pressed through
 /// Accessibility instead of with the real mouse.
 ///
-/// Steps: `wait:<seconds>`, `hints` (open them), `pick:<text>` (type the code of the target that
+/// Steps: `wait:<seconds>`, `keys:<seconds>` (pause between the letters of a code), `hints` (open them), `pick:<text>` (type the code of the target that
 /// reads like this, an exact match first), `pick:<text>@<n>` (the n-th such target), `right:<text>` (the same
 /// with ⇧: right-click), `dismiss` (close the menu a right-click opened), `copy` (V: copy mode; the next two
 /// picks are the first and the last word), `list` (print the targets), `close`.
@@ -23,8 +23,9 @@ final class DemoRun: NSObject, NSApplicationDelegate {
     private let toast = Toast()
     /// The app whose menu a right-click opened.
     private var menuOwner: pid_t?
-    /// Pause between the two letters of a code: a relaxed typist.
-    private let keyPause: Duration = .milliseconds(280)
+    /// Pause between the letters of a code. Whoever watches has to find the letters first,
+    /// so recordings need more than a typist would (`keys:0.8`).
+    private var keyPause: Duration = .milliseconds(280)
 
     init(display: CGDirectDisplayID, steps: [String]) {
         self.display = display
@@ -48,6 +49,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
         let arg = parts.count > 1 ? parts[1] : ""
         switch parts[0] {
         case "wait": try await Task.sleep(for: .seconds(Double(arg) ?? 1))
+        case "keys": keyPause = .seconds(Double(arg) ?? 0.28)
         case "hints": try await open()
         case "pick": try await pick(arg)
         case "right": try await pick(arg, rightClick: true)
@@ -166,7 +168,7 @@ final class DemoRun: NSObject, NSApplicationDelegate {
                 close()
                 print("copied “\(text)”")
                 toast.show("Copied “\(text.replacingOccurrences(of: "\n", with: " ⏎ "))”",
-                           on: NSScreen.screens.first { $0.displayID == display })
+                           on: NSScreen.screens.first { $0.displayID == display }, seconds: 3.5)
                 return
             default: view?.needsDisplay = true
             }
